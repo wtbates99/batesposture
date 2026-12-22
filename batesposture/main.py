@@ -5,12 +5,12 @@ import sys
 
 import psutil
 
-# Import MediaPipe before PyQt6 on Windows to avoid DLL initialization failures
+# Import MediaPipe before PySide6 on Windows to avoid DLL initialization failures
 # observed when Qt loads first.
 from .ml import mediapipe_compat as _mediapipe_compat  # noqa: F401
 
-from PyQt6.QtCore import QLockFile
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtCore import QLockFile
+from PySide6.QtWidgets import QApplication
 
 from .application import ApplicationFacade
 from .services.settings_service import get_app_data_dir

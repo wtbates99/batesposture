@@ -36,7 +36,7 @@ jobs:
         with:
           enable-cache: true
 
-      # cv2 needs libGL; PyQt6 needs xcb/EGL even in offscreen mode; MediaPipe needs GLES.
+      # cv2 needs libGL; PySide6 needs xcb/EGL even in offscreen mode; MediaPipe needs GLES.
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |

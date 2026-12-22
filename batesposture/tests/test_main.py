@@ -13,11 +13,11 @@ def test_package_imports_mediapipe_compat():
     assert "from .ml import mediapipe_compat" in source
 
 
-def test_mediapipe_compat_imports_before_pyqt6():
+def test_mediapipe_compat_imports_before_pyside6():
     source = inspect.getsource(main_module)
 
     assert source.index("from .ml import mediapipe_compat") < source.index(
-        "from PyQt6.QtCore import QLockFile"
+        "from PySide6.QtCore import QLockFile"
     )
 
 

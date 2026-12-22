@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QSettings
-from PyQt6.QtWidgets import QLabel, QScrollArea
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QLabel, QScrollArea
 
 from ..services.settings_service import SettingsService, SettingsStore
 from ..ui.dashboard import PostureDashboard
@@ -253,8 +253,8 @@ def test_calibration_averages_only_well_framed_preview_samples(qapp, tmp_path):
 
 
 def test_onboarding_header_follows_dark_theme(qapp, tmp_path):
-    from PyQt6.QtGui import QPalette
-    from PyQt6.QtWidgets import QWidget
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QWidget
 
     settings = SettingsService.for_testing(tmp_path / "wizard_header.ini")
     settings.update_profile(preferred_theme="dark")

@@ -28,7 +28,7 @@ dependencies = [
     "opencv-python>=4.11.0.86",
     "plyer>=2.1.0",
     "psutil>=7.0.0",
-    "pyqt6>=6.9.1",
+    "pyside6-essentials>=6.9.1",
 ]
 
 [project.scripts]

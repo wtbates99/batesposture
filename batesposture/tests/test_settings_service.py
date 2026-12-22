@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from PyQt6.QtCore import QSettings
+from PySide6.QtCore import QSettings
 
 from ..services import settings_service as settings_module
 

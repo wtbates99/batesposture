@@ -3,9 +3,9 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPalette, QPixmap
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPalette, QPixmap
+from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QHBoxLayout,
@@ -67,9 +67,9 @@ class CameraPreviewWidget(VideoView):
     ``framing_changed`` carries ``framing_hint`` text ("" when well framed).
     """
 
-    camera_failed = pyqtSignal()
-    framing_changed = pyqtSignal(str)
-    sampled = pyqtSignal(object)  # PoseDetectionResult or None, per new frame
+    camera_failed = Signal()
+    framing_changed = Signal(str)
+    sampled = Signal(object)  # PoseDetectionResult or None, per new frame
 
     def __init__(
         self, settings: SettingsService, parent: QWidget | None = None

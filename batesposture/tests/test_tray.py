@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from PyQt6.QtGui import QIcon
+from PySide6.QtGui import QIcon
 
 from ..ml.pose_detector import PoseDetectionResult
 from ..services.settings_service import SettingsService

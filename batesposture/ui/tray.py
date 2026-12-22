@@ -5,9 +5,9 @@ import sys
 import threading
 from datetime import datetime, timedelta
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QCursor, QIcon
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QIcon
+from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QMenu,
@@ -55,9 +55,9 @@ class PostureTrackerTray(QSystemTrayIcon):
     """
 
     # Emitted from the camera thread; Qt queues delivery onto the GUI thread.
-    frame_processed = pyqtSignal()
-    camera_failed = pyqtSignal()
-    cameras_discovered = pyqtSignal(list)
+    frame_processed = Signal()
+    camera_failed = Signal()
+    cameras_discovered = Signal(list)
 
     def __init__(
         self,

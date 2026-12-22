@@ -15,11 +15,11 @@ from typing import (
 )
 from collections.abc import Iterable, Iterator, Mapping, MutableMapping
 
-# Import MediaPipe before PyQt6 on Windows to avoid DLL initialization failures
+# Import MediaPipe before PySide6 on Windows to avoid DLL initialization failures
 # when settings are imported outside the main application entry point.
 from ..ml.mediapipe_compat import PoseLandmark
 
-from PyQt6.QtCore import QSettings, QStandardPaths
+from PySide6.QtCore import QSettings, QStandardPaths
 
 SETTINGS_SCHEMA_VERSION = "1.1.0"
 SETTINGS_ORGANIZATION = "BatesPosture"

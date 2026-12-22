@@ -7,15 +7,15 @@ from math import exp
 from time import monotonic
 
 import numpy as np
-from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import (
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import (
     QColor,
     QImage,
     QPainter,
     QPainterPath,
     QPen,
 )
-from PyQt6.QtWidgets import (
+from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -515,7 +515,7 @@ class _ComponentRow(QWidget):
 
 class PostureDashboard(QDialog):
     # Shown, hidden, minimized, or restored — the owner adjusts the frame rate.
-    on_screen_changed = pyqtSignal()
+    on_screen_changed = Signal()
 
     def __init__(
         self,
