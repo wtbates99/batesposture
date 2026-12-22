@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "batesposture"
-version = "1.1.2"
+version = "1.2.0"
 description = "Discreet system-tray posture monitor powered by MediaPipe and OpenCV."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,7 +26,7 @@ dependencies = [
     # 0.10.35 and later send usage statistics to Google, with no way to turn it off.
     "mediapipe>=0.10.33,<0.10.35",
     "numpy>=1.26.4",
-    "opencv-python>=4.11.0.86",
+    "opencv-contrib-python>=4.11.0.86",  # the build MediaPipe needs; two would share files
     "plyer>=2.1.0",
     "psutil>=7.0.0",
     "pyside6-essentials>=6.9.1",
@@ -36,9 +36,13 @@ dependencies = [
 batesposture = "batesposture.main:main"
 
 [project.urls]
+Homepage = "https://posture.palanbates.com"
 Repository = "https://github.com/wtbates99/batesposture"
 "Bug Tracker" = "https://github.com/wtbates99/batesposture/issues"
 "Commercial License" = "https://github.com/wtbates99/batesposture/blob/main/COMMERCIAL-LICENSE.md"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["batesposture", "LICENSE", "COMMERCIAL-LICENSE.md", "README.md"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["batesposture"]
