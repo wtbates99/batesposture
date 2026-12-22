@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..ml.mediapipe_compat import PoseLandmark
+from ..ml.scoring import SLUMP_SCORE, score_for
 from .theme import (
     dashboard_stylesheet,
     is_dark_theme,
@@ -45,59 +46,22 @@ def _qcolor(hex_color: str) -> QColor:
     return QColor(hex_color)
 
 
-def _metric_mean(metrics: dict[str, float], *keys: str) -> float:
-    return sum(metrics[key] for key in keys) / len(keys)
-
-
 @dataclass(frozen=True)
 class _Component:
-    """One user-facing slice of the posture score."""
+    """One user-facing slice of the posture score. Its position is the feature's."""
 
     key: str
     title: str
     cue: str
-    metric_keys: tuple[str, ...]
-
-    def value(self, metrics: dict[str, float] | None) -> float | None:
-        """Return the 0–1 component score, or None when it can't be measured."""
-        if not metrics or any(key not in metrics for key in self.metric_keys):
-            return None
-        if self.key == "spine" and not metrics.get("hips_visible", 1.0):
-            return None
-        return _metric_mean(metrics, *self.metric_keys)
 
 
+# In the order of scoring's features.
 COMPONENTS = (
-    _Component(
-        "head_forward",
-        "Head forward",
-        "Bring your chin back so your ears sit over your shoulders.",
-        ("head_tilt_score",),
-    ),
-    _Component(
-        "neck",
-        "Neck",
-        "Gently draw your head back over your shoulders.",
-        ("neck_vertical_score",),
-    ),
-    _Component(
-        "head_level",
-        "Head level",
-        "Face the screen squarely and level your head.",
-        ("head_side_tilt_score", "head_rotation_score"),
-    ),
-    _Component(
-        "shoulders",
-        "Shoulders",
-        "Level your shoulders and let them drop back.",
-        ("shoulder_level_score", "shoulder_roll_score"),
-    ),
-    _Component(
-        "spine",
-        "Spine",
-        "Lengthen through your spine and sit tall.",
-        ("spine_alignment_score",),
-    ),
+    _Component("height", "Head height", "Sit taller, so your head comes back up."),
+    _Component("lean", "Leaning in", "Move back from the screen a little."),
+    _Component("neck", "Neck", "Gently draw your head back over your shoulders."),
+    _Component("shoulders", "Shoulders", "Level your shoulders and let them drop."),
+    _Component("head_level", "Head level", "Level your head."),
 )
 _COMPONENTS_BY_KEY = {component.key: component for component in COMPONENTS}
 # Components below this need attention; the worst ones become the coaching cue.
@@ -146,8 +110,6 @@ class SparklineWidget(QWidget):
         self.fill_color = QColor(46, 125, 255, 60)
         self.background_color = QColor("#ffffff")
         self.muted_color = QColor("#657069")
-        self.threshold = 60.0
-        self.baseline = 75.0
         self.value_min = 0.0
         self.value_max = 100.0
         self._theme_preference = "light"
@@ -165,11 +127,6 @@ class SparklineWidget(QWidget):
         self.background_color = background
         self.muted_color = muted
         self._theme_preference = preference
-        self.update()
-
-    def set_reference_lines(self, threshold: float, baseline: float) -> None:
-        self.threshold = threshold
-        self.baseline = baseline
         self.update()
 
     def set_value_range(self, low: float, high: float) -> None:
@@ -192,22 +149,18 @@ class SparklineWidget(QWidget):
             value = max(self.value_min, min(self.value_max, value))
             return rect.bottom() - (value - self.value_min) / span * rect.height()
 
-        painter.setPen(QPen(self.muted_color, 1.0, Qt.PenStyle.DotLine))
-        painter.drawLine(
-            rect.left(), int(_y(self.baseline)), rect.right(), int(_y(self.baseline))
-        )
         painter.setPen(
             QPen(
-                _score_color(self.threshold - 1, self._theme_preference),
+                _score_color(SLUMP_SCORE - 1, self._theme_preference),
                 1.0,
                 Qt.PenStyle.DashLine,
             )
         )
         painter.drawLine(
             rect.left(),
-            int(_y(self.threshold)),
+            int(_y(SLUMP_SCORE)),
             rect.right(),
-            int(_y(self.threshold)),
+            int(_y(SLUMP_SCORE)),
         )
 
         if len(self.values) < 2:
@@ -405,15 +358,11 @@ class VideoView(QWidget):
         mid_sh = _at(PoseLandmark.LEFT_SHOULDER, PoseLandmark.RIGHT_SHOULDER)
         segments = [
             (left_ear, right_ear, "head_level"),
-            (nose, mid_ear, "head_forward"),
+            (nose, mid_ear, "height"),
             (mid_ear, mid_sh, "neck"),
             (left_sh, right_sh, "shoulders"),
         ]
         joints = [nose, left_ear, right_ear, left_sh, right_sh]
-        if self._component_values.get("spine") is not None:
-            mid_hip = _at(PoseLandmark.LEFT_HIP, PoseLandmark.RIGHT_HIP)
-            segments.append((mid_sh, mid_hip, "spine"))
-            joints.append(mid_hip)
 
         pen = QPen(QColor(), 4.0)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -519,11 +468,7 @@ class PostureDashboard(QDialog):
 
     def __init__(
         self,
-        baseline_score: float,
         preferred_theme: str,
-        baseline_neck_angle: float = 10.0,
-        baseline_shoulder_level: float = 0.05,
-        alert_threshold: float = 60.0,
         history: list[float] | None = None,
         parent: QWidget | None = None,
     ) -> None:
@@ -533,10 +478,6 @@ class PostureDashboard(QDialog):
         self.recent_scores: deque[float] = deque(maxlen=120)
         if history:
             self.recent_scores.extend(history)
-        self.baseline_score = baseline_score
-        self.baseline_neck_angle = baseline_neck_angle
-        self.baseline_shoulder_level = baseline_shoulder_level
-        self.alert_threshold = alert_threshold
         self._theme_preference = preferred_theme
         self._last_chart_sample_at: float | None = None
         self._tracking_state = "starting"
@@ -599,10 +540,7 @@ class PostureDashboard(QDialog):
         breakdown_layout.addWidget(breakdown_title)
         self.component_rows: dict[str, _ComponentRow] = {}
         for component in COMPONENTS:
-            row = _ComponentRow(
-                self.tr(component.title),
-                self.tr("hips out of view") if component.key == "spine" else "—",
-            )
+            row = _ComponentRow(self.tr(component.title), "—")
             self.component_rows[component.key] = row
             breakdown_layout.addWidget(row)
         breakdown_layout.addStretch()
@@ -615,10 +553,7 @@ class PostureDashboard(QDialog):
 
         # Sparkline
         self.sparkline = SparklineWidget()
-        self.sparkline.set_reference_lines(alert_threshold, baseline_score)
-        chart_label = QLabel(
-            self.tr("TREND · LAST 2 MINUTES · DOTTED: BASELINE · DASHED: ALERT")
-        )
+        chart_label = QLabel(self.tr("TREND · LAST 2 MINUTES · DASHED: SLUMP"))
         chart_label.setObjectName("chartLabel")
 
         self.session_label = QLabel(self.tr("Session —"))
@@ -683,7 +618,7 @@ class PostureDashboard(QDialog):
     def update_score(
         self,
         score: float,
-        metrics: dict[str, float] | None = None,
+        units: list[float] | None = None,
         session_stats: dict | None = None,
     ) -> None:
         now = monotonic()
@@ -694,43 +629,25 @@ class PostureDashboard(QDialog):
             self.recent_scores.append(score)
             self.sparkline.update_values(list(self.recent_scores))
             self._last_chart_sample_at = now
-        self._update_components(score, metrics)
-        self._update_feedback_text(score, metrics)
+        self._update_components(score, units)
+        self._update_feedback_text(score)
         self._update_stats(score, session_stats)
 
-    def _flagged_components(self, metrics: dict[str, float] | None) -> list[str]:
-        """Return component keys needing attention, worst first.
-
-        Neck and shoulders are judged against the calibrated baseline so a
-        person's natural posture doesn't trigger constant corrections.
-        """
-        if not metrics:
-            return []
-        flagged = []
-        for key, value in self._component_values.items():
-            if value is None or value >= _COMPONENT_FLAG_BELOW:
-                continue
-            if key == "neck" and metrics.get("neck_angle", 0.0) <= (
-                self.baseline_neck_angle + 5.0
-            ):
-                continue
-            if key == "shoulders" and metrics.get("shoulder_vertical_delta", 0.0) <= (
-                self.baseline_shoulder_level + 0.02
-            ):
-                continue
-            flagged.append(key)
+    def _flagged_components(self) -> list[str]:
+        """Return component keys needing attention, worst first."""
+        flagged = [
+            key
+            for key, value in self._component_values.items()
+            if value is not None and value < _COMPONENT_FLAG_BELOW
+        ]
         return sorted(flagged, key=lambda key: self._component_values[key])
 
-    def _is_good(self, score: float) -> bool:
-        return score >= max(self.baseline_score - 5, 70)
-
-    def _update_components(
-        self, score: float, metrics: dict[str, float] | None
-    ) -> None:
+    def _update_components(self, score: float, units: list[float] | None) -> None:
         self._component_values = {
-            component.key: component.value(metrics) for component in COMPONENTS
+            component.key: score_for(units[i]) / 100 if units else None
+            for i, component in enumerate(COMPONENTS)
         }
-        flagged = [] if self._is_good(score) else self._flagged_components(metrics)
+        flagged = [] if score >= SLUMP_SCORE else self._flagged_components()
         worst = flagged[0] if flagged else None
         now = monotonic()
         a = _ease(now - self._shown_at, _BAR_EASE_S)
@@ -792,27 +709,23 @@ class PostureDashboard(QDialog):
             muted = theme_colors(self._theme_preference).muted
             self._set_score_css(f"color: {muted};")
 
-    def _update_feedback_text(
-        self, score: float, metrics: dict[str, float] | None
-    ) -> None:
-        good = self._is_good(score)
+    def _update_feedback_text(self, score: float) -> None:
+        good = score >= SLUMP_SCORE
         if self.feedback_label.property("warn") != (not good):
             self.feedback_label.setProperty("warn", not good)
             self.feedback_label.style().unpolish(self.feedback_label)
             self.feedback_label.style().polish(self.feedback_label)
         if good:
-            message = self.tr(
-                "Nice alignment! Keep a relaxed breath and soft shoulders."
-            )
+            message = self.tr("You're close to the way you chose to sit.")
         else:
             cues = [
                 self.tr(_COMPONENTS_BY_KEY[key].cue)
-                for key in self._flagged_components(metrics)
+                for key in self._flagged_components()
             ]
             if not cues:
                 cues.append(
                     self.tr(
-                        "Reset by rolling your shoulders back and opening your chest."
+                        "Sit back the way you were at your baseline, or stand and stretch."
                     )
                 )
             message = " ".join(cues[:2])

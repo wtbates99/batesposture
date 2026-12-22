@@ -38,7 +38,7 @@ def test_settings_theme_preview_updates_entire_dialog(qapp, tmp_path):
 
 
 def test_dashboard_breakdown_remains_readable_at_minimum_size(qapp):
-    dashboard = PostureDashboard(78.0, "light")
+    dashboard = PostureDashboard("light")
     dashboard.resize(dashboard.minimumSize())
     dashboard.show()
     qapp.processEvents()
@@ -55,30 +55,18 @@ def test_dashboard_breakdown_remains_readable_at_minimum_size(qapp):
 
 
 def test_dashboard_highlights_worst_component_and_coaches_on_it(qapp):
-    dashboard = PostureDashboard(78.0, "light")
-    metrics = {
-        "neck_angle": 30.0,
-        "shoulder_vertical_delta": 0.0,
-        "head_tilt_score": 0.9,
-        "neck_vertical_score": 0.3,
-        "head_side_tilt_score": 0.9,
-        "head_rotation_score": 0.9,
-        "shoulder_level_score": 0.95,
-        "shoulder_roll_score": 0.95,
-        "spine_alignment_score": 0.2,
-        "hips_visible": 0.0,
-    }
-
-    dashboard.update_score(50.0, metrics, None)
+    dashboard = PostureDashboard("light")
+    # head height, lean, neck, shoulders, head level: units from the baseline
+    dashboard.update_score(50.0, [1.0, 0.0, 5.0, 0.5, -3.0], None)
 
     assert dashboard.component_rows["neck"].flagged
-    assert dashboard.component_rows["spine"].value is None
+    assert not dashboard.component_rows["head_level"].flagged  # flagged is the worst
     assert "head back" in dashboard.feedback_label.text()
     dashboard.close()
 
 
 def test_dashboard_makes_paused_and_tracking_states_visible(qapp):
-    dashboard = PostureDashboard(78.0, "light")
+    dashboard = PostureDashboard("light")
 
     dashboard.set_tracking_state("paused")
 
@@ -221,35 +209,52 @@ def test_resolution_presets_keep_custom_value(qapp, tmp_path):
     assert dialog.resolution_combo.currentData() == (1280, 720)
 
 
-def test_calibration_averages_only_well_framed_preview_samples(qapp, tmp_path):
-    import numpy as np
-
-    from ..ml.mediapipe_compat import PoseLandmark
-    from ..ml.pose_detector import PoseDetectionResult
-
-    settings = SettingsService.for_testing(tmp_path / "calibration_samples.ini")
-    page = CalibrationPage(settings)
+def _calibrate(page, samples):
     page.preview.start = lambda: None  # no camera in tests
-    points = np.full((33, 3), 0.5)
-    points[[PoseLandmark.LEFT_EAR, PoseLandmark.RIGHT_EAR], 1] = 0.3
-    cut_off = points.copy()
-    cut_off[PoseLandmark.LEFT_SHOULDER, 0] = 1.1
-
-    def sample(score, pts):
-        metrics = {"posture_score": score, "neck_angle": 10.0}
-        return PoseDetectionResult(None, metrics, pts)
-
     page._begin_calibration()
-    page.preview.sampled.emit(sample(80.0, points))
-    page.preview.sampled.emit(sample(20.0, cut_off))
-    page.preview.sampled.emit(None)
-    page.preview.sampled.emit(sample(70.0, points))
+    for sample in samples:
+        page.preview.sampled.emit(sample)
     page._finish_calibration()
 
-    result = page.metrics()
-    assert result.sample_count == 2
-    assert result.posture_score == pytest.approx(75.0)
+
+def _sample(ear_y=0.3, left_shoulder_x=0.7):
+    import numpy as np
+
+    from ..ml.pose_detector import PoseDetectionResult
+
+    points = np.full((33, 3), 0.5)
+    points[:, 2] = 1.0
+    points[[7, 8, 11, 12], :2] = [
+        (0.55, ear_y),
+        (0.45, ear_y),
+        (left_shoulder_x, 0.7),
+        (0.3, 0.7),
+    ]
+    return PoseDetectionResult(None, points, 4 / 3)
+
+
+def test_calibration_uses_only_well_framed_samples(qapp, tmp_path):
+    page = CalibrationPage(SettingsService.for_testing(tmp_path / "c.ini"))
+    cut_off = _sample(left_shoulder_x=1.1)
+    _calibrate(page, [_sample()] * 20 + [cut_off] * 9 + [None])
+
+    assert page.baseline().width == pytest.approx(0.4 * 4 / 3)
     assert page.isComplete() and page.start_button.isEnabled()
+
+
+@pytest.mark.parametrize(
+    "samples, reason",
+    [
+        ([_sample] * 5, "couldn't see"),
+        ([lambda i=i: _sample(ear_y=0.2 + i * 0.01) for i in range(20)], "moving"),
+    ],
+)
+def test_calibration_says_why_it_failed(qapp, tmp_path, samples, reason):
+    page = CalibrationPage(SettingsService.for_testing(tmp_path / "c.ini"))
+    _calibrate(page, [make() for make in samples])
+
+    assert not page.isComplete()
+    assert reason in page.results_label.text()
 
 
 def test_onboarding_header_follows_dark_theme(qapp, tmp_path):

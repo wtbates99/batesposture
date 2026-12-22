@@ -121,9 +121,10 @@ class PostureTrackerTray(QSystemTrayIcon):
         self._set_tooltip("BatesPosture — idle")
 
     def _run_onboarding_if_needed(self) -> None:
-        if self._settings.profile.has_completed_onboarding:
+        if self._settings.profile.baseline:
             return
         accepted = run_onboarding_if_needed(self._settings)
+        self._detector.reload()
         self._onboarding_completed_this_run = accepted
         self._onboarding_cancelled = not accepted
         self._auto_schedule_enabled = accepted
@@ -318,8 +319,6 @@ class PostureTrackerTray(QSystemTrayIcon):
             tracking=self.tracking_enabled,
             dashboard_available=self.toggle_dashboard_action.isEnabled(),
             snooze_label=snooze_label,
-            alert_threshold=self._settings.runtime.poor_posture_threshold,
-            baseline=self._settings.profile.baseline_posture_score,
         )
 
     def _toggle_snooze(self) -> None:
@@ -445,11 +444,7 @@ class PostureTrackerTray(QSystemTrayIcon):
                 rows = self._database.load_dashboard_history()
                 history = [score for _, score in rows]
             self.video_window = PostureDashboard(
-                baseline_score=profile.baseline_posture_score,
                 preferred_theme=profile.preferred_theme,
-                baseline_neck_angle=profile.baseline_neck_angle,
-                baseline_shoulder_level=profile.baseline_shoulder_level,
-                alert_threshold=self._settings.runtime.poor_posture_threshold,
                 history=history,
             )
             self.video_window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
@@ -503,7 +498,8 @@ class PostureTrackerTray(QSystemTrayIcon):
             return
         self._last_frame_seq = seq
 
-        if not isinstance(results_bundle, PoseDetectionResult):
+        reading = getattr(results_bundle, "reading", None)
+        if not reading or not reading["seen"]:
             self._handle_absent_human(frame)
             return
 
@@ -515,7 +511,23 @@ class PostureTrackerTray(QSystemTrayIcon):
 
         self._scores.add_score(score)
         average_score, stats = self._scores.average_and_stats()
-        alert = average_score < self._settings.runtime.poor_posture_threshold
+        self._update_icon(average_score, reading["slumped"])
+        if self.popover.isVisible():
+            self._refresh_popover()
+
+        if self._database and self._settings.runtime.enable_database_logging:
+            self._save_to_db(average_score, results_bundle)
+
+        if reading["nudge"]:
+            self._notifications.notify_slump()
+        self._maybe_send_break_reminder()
+        self._update_tooltip(average_score, stats.get("current_streak_s", 0.0))
+
+        if isinstance(self.video_window, PostureDashboard):
+            self.video_window.update_score(average_score, results_bundle.units, stats)
+            self.video_window.update_frame(frame, results_bundle.points)
+
+    def _update_icon(self, average_score: float, alert: bool) -> None:
         if (
             abs(average_score - self._last_icon_score) >= 1.0
             or alert != self._last_icon_alert
@@ -523,22 +535,6 @@ class PostureTrackerTray(QSystemTrayIcon):
             self.setIcon(create_score_icon(average_score, alert=alert))
             self._last_icon_score = average_score
             self._last_icon_alert = alert
-        if self.popover.isVisible():
-            self._refresh_popover()
-
-        metrics: dict[str, float] | None = results_bundle.metrics
-
-        if self._database and self._settings.runtime.enable_database_logging:
-            self._save_to_db(average_score, results_bundle)
-
-        self._notifications.maybe_notify_posture(average_score)
-        self._notifications.maybe_notify_trend(self._scores)
-        self._maybe_send_break_reminder()
-        self._update_tooltip(average_score, stats.get("current_streak_s", 0.0))
-
-        if isinstance(self.video_window, PostureDashboard):
-            self.video_window.update_score(average_score, metrics, stats)
-            self.video_window.update_frame(frame, results_bundle.points)
 
     def _handle_absent_human(self, frame) -> None:
         """Debounce missing-human frames before pausing the active session."""
@@ -750,6 +746,7 @@ class PostureTrackerTray(QSystemTrayIcon):
         if was_tracking:
             self._stop_tracking()
         accepted = run_onboarding_if_needed(self._settings, force=True)
+        self._detector.reload()
         if accepted:
             self._onboarding_cancelled = False
             self._auto_schedule_enabled = True
@@ -767,7 +764,7 @@ class PostureTrackerTray(QSystemTrayIcon):
             self._start_tracking()
             if dashboard_was_open:
                 self.toggle_dashboard()
-        elif not self._settings.profile.has_completed_onboarding:
+        elif not self._settings.profile.baseline:
             self._auto_schedule_enabled = False
             self.toggle_tracking_action.setEnabled(False)
             self.interval_menu_action.setEnabled(False)

@@ -23,7 +23,8 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
-    "mediapipe>=1.1.1",
+    # 0.10.35 and later send usage statistics to Google, with no way to turn it off.
+    "mediapipe>=0.10.33,<0.10.35",
     "numpy>=1.26.4",
     "opencv-python>=4.11.0.86",
     "plyer>=2.1.0",

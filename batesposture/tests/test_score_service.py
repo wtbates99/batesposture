@@ -13,7 +13,7 @@ from ..services.settings_service import SettingsService
 @pytest.fixture
 def settings(tmp_path):
     svc = SettingsService.for_testing(tmp_path / "settings.ini")
-    svc.update_ml(score_threshold=65, score_window_size=5, score_buffer_size=1000)
+    svc.update_ml(score_window_size=5, score_buffer_size=1000)
     return svc
 
 
@@ -155,51 +155,6 @@ def test_average_and_stats_consistent_with_separate_calls(service):
     assert stats["avg"] == service.session_stats()["avg"]
 
 
-def test_threshold_property_reflects_settings(service):
-    assert service.threshold == 65
-
-
-def test_recent_decline_returns_none_without_baseline(service):
-    with patch("batesposture.services.score_service.monotonic", return_value=1000.0):
-        service.add_score(80.0)
-    with patch("batesposture.services.score_service.monotonic", return_value=1010.0):
-        # Baseline window starts 240s back — too soon to compare
-        assert service.recent_decline() is None
-
-
-def test_recent_decline_detects_drop(service):
-    # Baseline samples 4–5 minutes ago (~85), recent samples now (~60)
-    with patch("batesposture.services.score_service.monotonic", return_value=1000.0):
-        for _ in range(5):
-            service.add_score(85.0)
-    with patch("batesposture.services.score_service.monotonic", return_value=1300.0):
-        for _ in range(5):
-            service.add_score(60.0)
-        decline = service.recent_decline()
-    assert decline == pytest.approx(25.0, rel=1e-3)
-
-
-def test_recent_decline_negative_when_improving(service):
-    with patch("batesposture.services.score_service.monotonic", return_value=1000.0):
-        for _ in range(5):
-            service.add_score(60.0)
-    with patch("batesposture.services.score_service.monotonic", return_value=1300.0):
-        for _ in range(5):
-            service.add_score(85.0)
-        decline = service.recent_decline()
-    assert decline == pytest.approx(-25.0, rel=1e-3)
-
-
-def test_reload_picks_up_new_threshold(service, settings):
-    settings.update_ml(score_threshold=80)
-    service.reload(settings)
-    assert service.threshold == 80
-    # A score of 70 should no longer count as a good-posture streak
-    with patch("batesposture.services.score_service.monotonic", return_value=2000.0):
-        service.add_score(70.0)
-        assert service.current_streak_s == 0.0
-
-
 def test_trend_survives_buffer_wraparound(service):
     """10 scores/s for 5 minutes overflows the 1000-slot buffer; the trend must not."""
     for tick in range(3000):
@@ -208,8 +163,9 @@ def test_trend_survives_buffer_wraparound(service):
         with patch("batesposture.services.score_service.monotonic", return_value=t):
             service.add_score(score)
     with patch("batesposture.services.score_service.monotonic", return_value=1299.9):
-        decline = service.recent_decline()
-    assert decline == pytest.approx(25.0, rel=1e-3)
+        points = service.trend_points()
+    assert points[0] == pytest.approx(85.0)
+    assert points[-1] == pytest.approx(60.0)
 
 
 def test_session_stats_cover_whole_session_after_wraparound(service):

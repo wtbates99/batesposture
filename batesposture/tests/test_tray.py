@@ -124,16 +124,22 @@ class DummyNotificationService:
     def notify_interval_change(self, message: str) -> None:
         return None
 
-    def maybe_notify_posture(self, posture_score: float) -> None:
-        return None
+    slumps = 0
 
-    def maybe_notify_trend(self, score_service) -> None:
-        return None
+    def notify_slump(self) -> None:
+        self.slumps += 1
 
     snooze_remaining_s = 0.0
 
     def snooze(self, seconds: float) -> None:
         self.snooze_remaining_s = float(seconds)
+
+
+def _seen_pose(seen=True, slumped=False, nudge=False):
+    reading = {"seen": seen, "slumped": slumped, "nudge": nudge}
+    return PoseDetectionResult(
+        SimpleNamespace(pose_landmarks=True), None, 4 / 3, reading, [0.0] * 5
+    )
 
 
 def _build_tray(tmp_path, monkeypatch):
@@ -174,7 +180,7 @@ def test_refresh_after_settings_change_syncs_database_logging(
 
         assert tray._database is not None
         assert tray.export_action.isEnabled()
-        assert detector.reload_calls == 1
+        assert detector.reload_calls == 2  # after onboarding, then settings
         assert camera.reload_calls == 1
         assert scores.reload_calls == 1
 
@@ -300,10 +306,7 @@ def test_tracking_resumes_when_human_returns(qapp, tmp_path, monkeypatch):
 
     camera.latest_frame = object()
     camera.latest_score = 88.0
-    camera.latest_pose_results = PoseDetectionResult(
-        SimpleNamespace(pose_landmarks=True),
-        {"posture_score": 88.0},
-    )
+    camera.latest_pose_results = _seen_pose()
 
     resume_time = datetime(2026, 1, 1, 12, 5, 0)
     with pytest.MonkeyPatch.context() as patch_ctx:
@@ -373,9 +376,7 @@ def test_same_camera_frame_is_scored_only_once(qapp, tmp_path, monkeypatch):
     camera.fixed_seq = 7
     camera.latest_frame = object()
     camera.latest_score = 80.0
-    camera.latest_pose_results = PoseDetectionResult(
-        SimpleNamespace(pose_landmarks=True), {"posture_score": 80.0}
-    )
+    camera.latest_pose_results = _seen_pose()
 
     tray._update_tracking()
     tray._update_tracking()
@@ -439,9 +440,7 @@ def test_popover_reflects_tracking_state_and_snooze(qapp, tmp_path, monkeypatch)
     tray._start_tracking()
     camera.latest_frame = object()
     camera.latest_score = 82.0
-    camera.latest_pose_results = PoseDetectionResult(
-        SimpleNamespace(pose_landmarks=True), {"posture_score": 82.0}
-    )
+    camera.latest_pose_results = _seen_pose()
     tray._update_tracking()
     tray._refresh_popover()
     assert tray.popover.headline.text() == "Good posture"
@@ -463,3 +462,30 @@ def test_popover_opens_on_click_and_closes_on_second_click(qapp, tmp_path, monke
 
     tray._on_activated(trigger)
     assert not tray.popover.isVisible()
+
+
+def test_a_nudge_from_scoring_notifies_once(qapp, tmp_path, monkeypatch):
+    tray, settings, detector, camera, scores = _build_tray(tmp_path, monkeypatch)
+    tray._start_tracking()
+    camera.latest_frame = object()
+    camera.latest_score = 40.0
+
+    camera.latest_pose_results = _seen_pose(slumped=True, nudge=True)
+    tray._update_tracking()
+    camera.latest_pose_results = _seen_pose(slumped=True)
+    tray._update_tracking()
+
+    assert tray._notifications.slumps == 1
+    assert tray._last_icon_alert
+
+
+def test_a_person_turned_away_is_absent_not_a_bad_score(qapp, tmp_path, monkeypatch):
+    tray, settings, detector, camera, scores = _build_tray(tmp_path, monkeypatch)
+    tray._start_tracking()
+    camera.latest_frame = object()
+    camera.latest_pose_results = _seen_pose(seen=False)
+
+    tray._update_tracking()
+
+    assert scores.added_scores == []
+    assert scores.mark_absent_calls == 1

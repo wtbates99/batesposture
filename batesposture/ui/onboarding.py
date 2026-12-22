@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import asdict
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPalette, QPixmap
@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..ml.mediapipe_compat import PoseLandmark
-from ..ml.pose_detector import PoseDetector
+from ..ml.pose_detector import PoseDetectionResult, PoseDetector
+from ..ml.scoring import MIN_SAMPLES, Baseline, calibrate
 from ..services.camera_service import CameraService
 from ..services.settings_service import (
     CALIBRATION_DURATION_SECONDS,
@@ -27,15 +28,6 @@ from ..services.settings_service import (
 )
 from .dashboard import VideoView
 from .theme import theme_colors, wizard_stylesheet
-
-
-@dataclass
-class CalibrationResult:
-    posture_score: float
-    neck_angle: float
-    shoulder_delta: float
-    sample_count: int = 0
-
 
 # Landmarks this close to the edge are usually extrapolated, not seen.
 _FRAME_MARGIN = 0.03
@@ -261,12 +253,12 @@ class CameraSetupPage(QWizardPage):
 
 
 class CalibrationPage(QWizardPage):
-    """Wizard page that captures a 6-second neutral-posture baseline.
+    """Wizard page that captures a baseline while the user sits still.
 
     Samples come from the live preview, which already runs pose detection, so
     starting is instant and the camera is never reopened. Only well-framed
-    samples count. The page is "complete" (Next/Finish enabled) once a
-    CalibrationResult has been captured.
+    samples count. The page is "complete" (Next/Finish enabled) once a baseline
+    has been captured.
     """
 
     def __init__(
@@ -281,7 +273,7 @@ class CalibrationPage(QWizardPage):
         self.setTitle(self.tr("Capture your baseline"))
         self.setSubTitle(
             self.tr(
-                "We'll measure a short sample so posture insights match your neutral stance."
+                "Sit the way you'd like to sit. Your score is how far you move from it."
             )
         )
 
@@ -326,8 +318,8 @@ class CalibrationPage(QWizardPage):
         layout.addStretch(1)
         self.setLayout(layout)
 
-        self._metrics: CalibrationResult | None = None
-        self._samples: list[dict[str, float]] | None = None  # None when idle
+        self._baseline: Baseline | None = None
+        self._samples: list[PoseDetectionResult] | None = None  # None when idle
         self._started_at = 0.0
         self._finish_timer = QTimer(self)
         self._finish_timer.setSingleShot(True)
@@ -348,12 +340,12 @@ class CalibrationPage(QWizardPage):
         if self.calibrating:
             return
         self.start_button.setEnabled(not hint)
-        if self._metrics is None:
+        if self._baseline is None:
             self.status_label.setText(
                 hint
                 or self.tr(
-                    "Looking good. Sit the way you normally do when you're "
-                    'comfortable and upright, then press "Start calibration".'
+                    "Looking good. Sit the way you'd like to sit, then press "
+                    '"Start calibration" and hold still.'
                 )
             )
 
@@ -362,7 +354,7 @@ class CalibrationPage(QWizardPage):
             return
         if not self.preview.is_running:  # the camera failed earlier; retry it
             self.preview.start()
-        self._metrics = None
+        self._baseline = None
         self.completeChanged.emit()
         self._samples = []
         self._started_at = time.monotonic()
@@ -381,7 +373,7 @@ class CalibrationPage(QWizardPage):
         # Only well-framed samples count: a cut-off shoulder skews the baseline
         hint = framing_hint(getattr(result, "points", None))
         if not hint:
-            self._samples.append(result.metrics)
+            self._samples.append(result)
         self._update_progress(
             min(99, int(elapsed / self._duration * 100)),
             max(0, self._duration - int(elapsed)),
@@ -400,21 +392,14 @@ class CalibrationPage(QWizardPage):
 
     def _finish_calibration(self) -> None:
         samples, self._samples = self._samples or [], None
-        if not samples:
-            self._handle_failure(self.tr("No posture data captured"))
+        if len(samples) < MIN_SAMPLES:
+            self._handle_failure(self.tr("I couldn't see your ears and shoulders"))
             return
-
-        def _mean(key: str) -> float:
-            return float(sum(m.get(key, 0.0) for m in samples) / len(samples))
-
-        self._handle_success(
-            CalibrationResult(
-                posture_score=_mean("posture_score"),
-                neck_angle=_mean("neck_angle"),
-                shoulder_delta=_mean("shoulder_vertical_delta"),
-                sample_count=len(samples),
-            )
-        )
+        baseline = calibrate([s.keypoints for s in samples], samples[-1].aspect)
+        if baseline is None:
+            self._handle_failure(self.tr("You were still moving"))
+            return
+        self._handle_success(baseline)
 
     def _handle_camera_failed(self) -> None:
         if self.calibrating:
@@ -424,22 +409,14 @@ class CalibrationPage(QWizardPage):
         else:
             self.start_button.setEnabled(True)
 
-    def _handle_success(self, result: CalibrationResult) -> None:
-        self._metrics = result
+    def _handle_success(self, baseline: Baseline) -> None:
+        self._baseline = baseline
         self.start_button.setEnabled(True)
         self.start_button.setText(self.tr("Calibrate again"))
         self.progress_bar.setValue(100)
         self.status_label.setText(self.tr("Baseline captured — you're ready to go."))
-        quality = self.tr("Good") if result.sample_count >= 20 else self.tr("Limited")
         self.results_label.setText(
-            self.tr(
-                "Baseline score: {score:.0f}%\n"
-                "Calibration quality: {quality} · {samples} samples"
-            ).format(
-                score=result.posture_score,
-                quality=quality,
-                samples=result.sample_count,
-            )
+            self.tr("From now on, your score is how close you are to this.")
         )
         self.results_label.setVisible(True)
         self.completeChanged.emit()
@@ -457,10 +434,10 @@ class CalibrationPage(QWizardPage):
         self.results_label.setVisible(True)
 
     def isComplete(self) -> bool:  # noqa: N802 - Qt override
-        return self._metrics is not None
+        return self._baseline is not None
 
-    def metrics(self) -> CalibrationResult | None:
-        return self._metrics
+    def baseline(self) -> Baseline | None:
+        return self._baseline
 
     def stop(self) -> None:
         self._finish_timer.stop()
@@ -522,13 +499,10 @@ class OnboardingWizard(QWizard):
                 widget.setPalette(palette)
 
     def accept(self) -> None:
-        metrics = self.calibration_page.metrics()
-        if metrics:
+        baseline = self.calibration_page.baseline()
+        if baseline:
             self._settings.update_profile(
-                has_completed_onboarding=True,
-                baseline_posture_score=metrics.posture_score,
-                baseline_neck_angle=metrics.neck_angle,
-                baseline_shoulder_level=metrics.shoulder_delta,
+                baseline=asdict(baseline),
             )
         self._stop_camera_activity()
         super().accept()
@@ -553,7 +527,7 @@ def run_onboarding_if_needed(
     parent: QWidget | None = None,
     force: bool = False,
 ) -> bool:
-    if settings_service.profile.has_completed_onboarding and not force:
+    if settings_service.profile.baseline and not force:
         return False
     wizard = OnboardingWizard(settings_service, parent)
     return wizard.exec() == QDialog.DialogCode.Accepted

@@ -161,12 +161,9 @@ class SettingsDialog(QDialog):
     def _status_text(self) -> str:
         p = self.profile_settings
         r = self.runtime_settings
-        status = "Calibrated" if p.has_completed_onboarding else "Not calibrated"
+        status = "Calibrated" if p.baseline else "Not calibrated"
         notif = "on" if r.notifications_enabled else "off"
-        return (
-            f"Baseline: {p.baseline_posture_score:.0f}%  ·  {status}"
-            f"  ·  Notifications {notif}"
-        )
+        return f"{status}  ·  Notifications {notif}"
 
     def _build_nav_list(self) -> QListWidget:
         widget = QListWidget()
@@ -299,19 +296,15 @@ class SettingsDialog(QDialog):
         form.addRow("Color theme:", self.theme_combo)
 
         calibration = (
-            "Calibrated"
-            if self.profile_settings.has_completed_onboarding
-            else "Calibration required"
+            "Calibrated" if self.profile_settings.baseline else "Calibration required"
         )
-        profile_status = QLabel(
-            f"{calibration} · baseline {self.profile_settings.baseline_posture_score:.0f}%"
-        )
+        profile_status = QLabel(calibration)
         profile_status.setObjectName("helpText")
         form.addRow("Profile:", profile_status)
 
         recalibrate_label = (
             "Recalibrate…"
-            if self.profile_settings.has_completed_onboarding
+            if self.profile_settings.baseline
             else "Complete calibration…"
         )
         self.recalibrate_button = QPushButton(recalibrate_label)
@@ -424,13 +417,6 @@ class SettingsDialog(QDialog):
         self.cooldown_spinbox.setSuffix(" sec")
         self.cooldown_spinbox.setMinimumWidth(130)
         form.addRow("Cooldown between alerts:", self.cooldown_spinbox)
-
-        self.poor_posture_spinbox = QSpinBox()
-        self.poor_posture_spinbox.setRange(10, 100)
-        self.poor_posture_spinbox.setValue(self.runtime_settings.poor_posture_threshold)
-        self.poor_posture_spinbox.setSuffix("%")
-        self.poor_posture_spinbox.setMinimumWidth(100)
-        form.addRow("Alert threshold:", self.poor_posture_spinbox)
 
         self.posture_message_lineedit = QLineEdit()
         self.posture_message_lineedit.setText(
@@ -605,61 +591,10 @@ class SettingsDialog(QDialog):
         self.score_window_spinbox.setMinimumWidth(140)
         tuning_form.addRow("Score smoothing window:", self.score_window_spinbox)
 
-        self.score_threshold_spinbox = QSpinBox()
-        self.score_threshold_spinbox.setRange(0, 100)
-        self.score_threshold_spinbox.setValue(self.ml_settings.score_threshold)
-        self.score_threshold_spinbox.setSuffix("%")
-        self.score_threshold_spinbox.setMinimumWidth(100)
-        tuning_form.addRow("Score threshold:", self.score_threshold_spinbox)
-
         layout.addWidget(tuning_card)
-
-        # ── Posture Thresholds ────────────────────────────────────────────────
-        thresholds_card, thresholds_form = self._make_card("Posture Thresholds")
-        self.threshold_spinboxes: dict[str, QDoubleSpinBox] = {}
-        for key, value in self.ml_settings.posture_thresholds.items():
-            spinbox = QDoubleSpinBox()
-            spinbox.setDecimals(2)
-            spinbox.setRange(0.01, 180.0)
-            spinbox.setSingleStep(0.5)
-            spinbox.setValue(float(value))
-            spinbox.setMinimumWidth(120)
-            thresholds_form.addRow(f"{key.replace('_', ' ').title()}:", spinbox)
-            self.threshold_spinboxes[key] = spinbox
-        layout.addWidget(thresholds_card)
-
-        # ── Posture Weights ───────────────────────────────────────────────────
-        weights_card, weights_form = self._make_card("Posture Weights")
-        self.weight_spinboxes: list[QDoubleSpinBox] = []
-        for index, weight in enumerate(self.ml_settings.posture_weights, start=1):
-            spinbox = QDoubleSpinBox()
-            spinbox.setDecimals(3)
-            spinbox.setRange(0.0, 1.0)
-            spinbox.setSingleStep(0.05)
-            spinbox.setValue(float(weight))
-            spinbox.setMinimumWidth(120)
-            spinbox.valueChanged.connect(self._update_weights_sum)
-            weights_form.addRow(f"Weight {index}:", spinbox)
-            self.weight_spinboxes.append(spinbox)
-        self.weights_sum_label = QLabel()
-        self.weights_sum_label.setObjectName("helpText")
-        self._update_weights_sum()
-        weights_form.addRow("Sum:", self.weights_sum_label)
-        self.weights_error_label = self._error_label()
-        weights_form.addRow("", self.weights_error_label)
-        layout.addWidget(weights_card)
 
         layout.addStretch()
         return container
-
-    def _update_weights_sum(self) -> None:
-        total = sum(s.value() for s in self.weight_spinboxes)
-        colors = theme_colors(self.theme_combo.currentData())
-        color = colors.accent if 0.99 <= total <= 1.01 else colors.highlight
-        self.weights_sum_label.setText(
-            f'<span style="color:{color}; font-weight:600;">{total:.3f}</span>'
-            f'  <span style="color:{colors.muted};">(ideally 1.000)</span>'
-        )
 
     # ── section visibility ────────────────────────────────────────────────────
 
@@ -790,23 +725,10 @@ class SettingsDialog(QDialog):
         self._clear_error("tracking_intervals", self.interval_error_label)
         return intervals
 
-    def _validate_posture_weights(self) -> bool:
-        total = sum(s.value() for s in self.weight_spinboxes)
-        if total <= 0:
-            self._show_error(
-                "posture_weights",
-                self.weights_error_label,
-                "At least one posture weight must be greater than zero.",
-            )
-            return False
-        self._clear_error("posture_weights", self.weights_error_label)
-        return True
-
     def _validate_all(self) -> dict[str, int] | None:
         message_valid = self._validate_posture_message()
         intervals = self._validate_tracking_intervals()
-        weights_valid = self._validate_posture_weights()
-        if not message_valid or intervals is None or not weights_valid:
+        if not message_valid or intervals is None:
             return None
         return intervals
 
@@ -832,7 +754,6 @@ class SettingsDialog(QDialog):
             notifications_enabled=self.notifications_enabled_checkbox.isChecked(),
             focus_mode_enabled=self.focus_mode_checkbox.isChecked(),
             notification_cooldown=self.cooldown_spinbox.value(),
-            poor_posture_threshold=self.poor_posture_spinbox.value(),
             default_posture_message=self.posture_message_lineedit.text().strip(),
             enable_database_logging=self.db_logging_checkbox.isChecked(),
             db_write_interval_seconds=self.db_write_interval_spinbox.value(),
@@ -853,11 +774,6 @@ class SettingsDialog(QDialog):
             min_tracking_confidence=self.tracking_confidence_spinbox.value(),
             score_buffer_size=self.score_buffer_spinbox.value(),
             score_window_size=self.score_window_spinbox.value(),
-            score_threshold=self.score_threshold_spinbox.value(),
-            posture_thresholds={
-                k: s.value() for k, s in self.threshold_spinboxes.items()
-            },
-            posture_weights=[s.value() for s in self.weight_spinboxes],
         )
         self._settings.update_profile(preferred_theme=self.theme_combo.currentData())
         self._status_label.setText(self._status_text())

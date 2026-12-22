@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import time
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,13 +13,8 @@ import mediapipe as mp
 import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
 
-from ..services.settings_service import (
-    DEFAULT_POSTURE_WEIGHTS,
-    SettingsService,
-    _default_posture_thresholds,
-    get_app_data_dir,
-)
-from .mediapipe_compat import PoseLandmark
+from ..services.settings_service import SettingsService, get_app_data_dir
+from .scoring import KEYPOINTS, Baseline, Tracker
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +54,6 @@ def _model_path(model_complexity: int) -> str:
     return str(path)
 
 
-# Below this mean hip visibility the hips are off-screen guesses, so the spine
-# metric is noise and drops out of the score.
-_HIP_VISIBILITY_MIN = 0.5
-_SPINE_WEIGHT_INDEX = 4
-
 # Motion gate: inference is skipped while a coarse grayscale thumbnail stays
 # within this mean absolute difference (0–255) of the last inferred frame.
 # Sensor noise on a still scene measures ~0.8 (p90 ~1.5).
@@ -74,17 +63,22 @@ _MOTION_STRIDE = 16
 _MAX_REUSE_S = 2.0
 
 
-def _visibility(landmark: Any) -> float:
-    value = getattr(landmark, "visibility", None)
-    return 1.0 if value is None else float(value)
-
-
 @dataclass
 class PoseDetectionResult:
     results: Any
-    metrics: dict[str, float]
-    # (33, 3) normalized x, y, z landmark coordinates, for overlay drawing
-    points: np.ndarray | None = None
+    # (33, 3) normalized x, y and visibility per landmark
+    points: np.ndarray
+    # camera width / height, which scoring needs to measure true angles
+    aspect: float
+    # Tracker.update() output, or None without a baseline
+    reading: dict[str, Any] | None = None
+    # how far each scoring feature has moved from the baseline, in units
+    units: list[float] | None = None
+
+    @property
+    def keypoints(self) -> list[list[float]]:
+        """The ears and shoulders, as scoring wants them."""
+        return self.points[list(KEYPOINTS)].tolist()
 
     @property
     def pose_landmarks(self) -> Any:
@@ -94,10 +88,9 @@ class PoseDetectionResult:
 class PoseDetector:
     """Detects human posture from webcam frames using MediaPipe Pose.
 
-    Resizes each frame to the processing size, runs MediaPipe landmark
-    detection (skipped while the scene is still — see ``_MOTION_THRESHOLD``), computes seven weighted posture metrics (head tilt, neck angle, shoulder
-    level, shoulder roll, spine alignment, head rotation, head side tilt), and returns a
-    0–100 posture score alongside the preprocessed frame and detailed metric dict.
+    Resizes each frame to the processing size, runs MediaPipe landmark detection
+    (skipped while the scene is still — see ``_MOTION_THRESHOLD``) and scores the
+    pose against the user's baseline. Without a baseline it only finds the pose.
     Drawing is left to the UI so frames nobody looks at cost nothing extra.
 
     process_frame() is infallible — all exceptions are caught and (frame, 0.0, None)
@@ -107,17 +100,14 @@ class PoseDetector:
     def __init__(self, settings: SettingsService) -> None:
         self._settings = settings
         self.posture_landmarks = settings.get_posture_landmarks()
-        self.ideal_neck_vector = np.array([0, -1, 0])
-        self.ideal_spine_vector = np.array([0, -1, 0])
         self.frame_width = 0
         self.frame_height = 0
-        self.weights = np.array([], dtype=float)
-        self.score_thresholds: dict[str, float] = {}
+        self._tracker: Tracker | None = None
         self.pose = None
         self._last_timestamp_ms = 0
         self._reference_thumb: np.ndarray | None = None
         self._reference_at = 0.0
-        self._reference_result: tuple[float, Any] = (0.0, None)
+        self._reference_result: PoseDetectionResult | None = None
         self.inference_count = 0
         self.reload()
         # Pre-warm MediaPipe so the first real frame isn't delayed by model init.
@@ -153,10 +143,8 @@ class PoseDetector:
         runtime = self._settings.runtime
         self.frame_width = runtime.frame_width
         self.frame_height = runtime.frame_height
-        self.weights = self._normalize_weights(self._settings.ml.posture_weights)
-        self.score_thresholds = self._normalize_thresholds(
-            self._settings.ml.posture_thresholds
-        )
+        baseline = self._settings.profile.baseline
+        self._tracker = Tracker(Baseline(**baseline)) if baseline else None
 
         old_pose = getattr(self, "pose", None)
         try:
@@ -168,7 +156,7 @@ class PoseDetector:
             logger.exception("Keeping the current pose model")
             return
         self.pose = new_pose
-        self._reference_thumb = None  # scoring settings may have changed
+        self._reference_thumb = None
         if old_pose is not None and hasattr(old_pose, "close"):
             old_pose.close()
 
@@ -178,16 +166,15 @@ class PoseDetector:
                 np.ascontiguousarray(frame[::_MOTION_STRIDE, ::_MOTION_STRIDE]),
                 cv2.COLOR_BGR2GRAY,
             ).astype(np.int16)
+            aspect = frame.shape[1] / frame.shape[0]
             frame = self._preprocess_frame(frame)
             now = time.monotonic()
-            if self._scene_unchanged(thumb, now):
-                # Nothing moved: the previous landmarks still describe this frame.
-                return (frame, *self._reference_result)
-            score, bundle = self._infer(frame)
-            self._reference_thumb = thumb
-            self._reference_at = now
-            self._reference_result = (score, bundle)
-            return frame, score, bundle
+            # When nothing moved, the previous landmarks still describe this frame.
+            if not self._scene_unchanged(thumb, now):
+                self._reference_result = self._infer(frame, aspect)
+                self._reference_thumb = thumb
+                self._reference_at = now
+            return self._scored(frame, now)
         except (cv2.error, ValueError, np.linalg.LinAlgError) as exc:
             # Transient per-frame error (image conversion, bad landmark geometry) — skip frame
             logger.warning("Skipping frame due to recoverable error: %s", exc)
@@ -205,21 +192,28 @@ class PoseDetector:
             and float(np.abs(thumb - reference).mean()) < _MOTION_THRESHOLD
         )
 
-    def _infer(self, frame: np.ndarray) -> tuple[float, PoseDetectionResult | None]:
+    def _scored(self, frame, now: float) -> tuple[np.ndarray, float, Any]:
+        found = self._reference_result
+        if self._tracker is None:
+            return frame, 0.0, found
+        reading = self._tracker.update(
+            now, found.keypoints if found else None, found.aspect if found else 1.0
+        )
+        if found is None:
+            return frame, 0.0, None
+        scored = replace(found, reading=reading, units=self._tracker.units)
+        return frame, reading["score"] or 0.0, scored
+
+    def _infer(self, frame: np.ndarray, aspect: float) -> PoseDetectionResult | None:
         self.inference_count += 1
         results = self._detect_pose(frame)
-        if results.pose_landmarks:
-            landmarks = results.pose_landmarks.landmark
-            points = np.array([[lm.x, lm.y, lm.z] for lm in landmarks])
-            hip_visibility = 0.5 * (
-                _visibility(landmarks[PoseLandmark.LEFT_HIP])
-                + _visibility(landmarks[PoseLandmark.RIGHT_HIP])
-            )
-            metrics = self._compute_posture_metrics_from_points(points, hip_visibility)
-            return metrics["posture_score"], PoseDetectionResult(
-                results, metrics, points
-            )
-        return 0.0, None
+        if not results.pose_landmarks:
+            return None
+        points = np.array(
+            [[lm.x, lm.y, lm.visibility] for lm in results.pose_landmarks.landmark],
+            dtype=float,
+        )
+        return PoseDetectionResult(results, points, aspect)
 
     def _preprocess_frame(self, frame: np.ndarray) -> np.ndarray:
         # No contrast enhancement: on real webcam frames CLAHE detected no more
@@ -243,156 +237,3 @@ class PoseDetector:
             else None
         )
         return SimpleNamespace(pose_landmarks=pose_landmarks)
-
-    @staticmethod
-    def angle_between(v1: np.ndarray, v2: np.ndarray) -> float:
-        norm_v1 = np.linalg.norm(v1)
-        norm_v2 = np.linalg.norm(v2)
-        if norm_v1 < 1e-6 or norm_v2 < 1e-6:
-            return 0.0
-        v1_norm = v1 / norm_v1
-        v2_norm = v2 / norm_v2
-        dot_product = np.clip(np.dot(v1_norm, v2_norm), -1.0, 1.0)
-        return float(np.degrees(np.arccos(dot_product)))
-
-    def calculate_posture_metrics(self, landmarks: Any) -> dict[str, float]:
-        return self._compute_posture_metrics(landmarks)
-
-    def _compute_posture_metrics(self, landmarks: Any) -> dict[str, float]:
-        points = np.array([[lm.x, lm.y, lm.z] for lm in landmarks.landmark])
-        return self._compute_posture_metrics_from_points(points)
-
-    def _compute_posture_metrics_from_points(
-        self, points: np.ndarray, hip_visibility: float = 1.0
-    ) -> dict[str, float]:
-        nose = points[PoseLandmark.NOSE]
-        ears = points[[PoseLandmark.LEFT_EAR, PoseLandmark.RIGHT_EAR]]
-        shoulders = points[
-            [
-                PoseLandmark.LEFT_SHOULDER,
-                PoseLandmark.RIGHT_SHOULDER,
-            ]
-        ]
-        hips = points[[PoseLandmark.LEFT_HIP, PoseLandmark.RIGHT_HIP]]
-
-        mid_ear = np.mean(ears, axis=0)
-        mid_shoulder = np.mean(shoulders, axis=0)
-        mid_hip = np.mean(hips, axis=0)
-
-        head_tilt_score = np.clip(
-            1 - abs(nose[2] - mid_ear[2]) * self.score_thresholds["head_tilt"], 0, 1
-        )
-        neck_angle = self.angle_between(mid_ear - mid_shoulder, self.ideal_neck_vector)
-        neck_vertical_score = np.clip(
-            1 - abs(neck_angle) / self.score_thresholds["neck_angle"], 0, 1
-        )
-
-        shoulder_diff = shoulders[0] - shoulders[1]
-        shoulder_scores = np.array(
-            [
-                np.clip(
-                    1 - abs(shoulder_diff[1]) * self.score_thresholds["shoulder_level"],
-                    0,
-                    1,
-                ),
-                np.clip(
-                    1 - abs(shoulder_diff[2]) * self.score_thresholds["shoulder_roll"],
-                    0,
-                    1,
-                ),
-            ]
-        )
-
-        spine_angle = self.angle_between(
-            mid_shoulder - mid_hip, self.ideal_spine_vector
-        )
-        spine_alignment_score = np.clip(
-            1 - abs(spine_angle) / self.score_thresholds["spine_angle"], 0, 1
-        )
-
-        ear_distance = np.linalg.norm(ears[1] - ears[0])
-        shoulder_width = np.linalg.norm(shoulders[1] - shoulders[0])
-        ideal_ear_distance = shoulder_width * 0.7
-        head_rotation_score = np.clip(
-            1 - abs(ear_distance - ideal_ear_distance) / (ideal_ear_distance + 1e-6),
-            0,
-            1,
-        )
-        head_side_tilt_score = np.clip(1 - abs(ears[0][1] - ears[1][1]) * 5, 0, 1)
-
-        scores = np.array(
-            [
-                head_tilt_score,
-                neck_vertical_score,
-                shoulder_scores[0],
-                shoulder_scores[1],
-                spine_alignment_score,
-                head_rotation_score,
-                head_side_tilt_score,
-            ]
-        )
-        hips_visible = hip_visibility >= _HIP_VISIBILITY_MIN
-        weights = self.weights
-        if not hips_visible and weights.sum() > weights[_SPINE_WEIGHT_INDEX]:
-            weights = weights.copy()
-            weights[_SPINE_WEIGHT_INDEX] = 0.0
-            weights /= weights.sum()
-        posture_score = float(np.clip(np.dot(scores, weights) * 100, 0, 100))
-        return {
-            "posture_score": posture_score,
-            "neck_angle": float(neck_angle),
-            "shoulder_vertical_delta": float(abs(shoulder_diff[1])),
-            "spine_angle": float(spine_angle),
-            "head_tilt_score": float(head_tilt_score),
-            "neck_vertical_score": float(neck_vertical_score),
-            "shoulder_level_score": float(shoulder_scores[0]),
-            "shoulder_roll_score": float(shoulder_scores[1]),
-            "spine_alignment_score": float(spine_alignment_score),
-            "head_rotation_score": float(head_rotation_score),
-            "head_side_tilt_score": float(head_side_tilt_score),
-            "hips_visible": float(hips_visible),
-        }
-
-    def _calculate_posture_score(self, landmarks: Any) -> float:
-        return self._compute_posture_metrics(landmarks)["posture_score"]
-
-    @staticmethod
-    def _normalize_weights(weights: Any) -> np.ndarray:
-        if isinstance(weights, str):
-            try:
-                decoded = json.loads(weights)
-            except json.JSONDecodeError as exc:
-                raise ValueError("Invalid posture weights configuration") from exc
-            weights = decoded
-        if not isinstance(weights, (list, tuple)):
-            raise ValueError("Posture weights must be a list of numbers")
-        coerced = [float(value) for value in weights]
-        if len(coerced) != len(DEFAULT_POSTURE_WEIGHTS):
-            raise ValueError(
-                f"Expected {len(DEFAULT_POSTURE_WEIGHTS)} posture weights, got {len(coerced)}"
-            )
-        if any(value < 0 for value in coerced):
-            raise ValueError("Posture weights cannot be negative")
-        total = sum(coerced)
-        if total <= 0:
-            raise ValueError("Posture weights must sum to a positive value")
-        return np.array([value / total for value in coerced], dtype=float)
-
-    @staticmethod
-    def _normalize_thresholds(thresholds: Any) -> dict[str, float]:
-        if isinstance(thresholds, str):
-            try:
-                thresholds = json.loads(thresholds)
-            except json.JSONDecodeError as exc:
-                raise ValueError("Invalid posture thresholds configuration") from exc
-        normalized = _default_posture_thresholds()
-        if hasattr(thresholds, "items"):
-            for key, value in thresholds.items():
-                if key not in normalized:
-                    continue
-                coerced = float(value)
-                if coerced <= 0:
-                    raise ValueError("Posture thresholds must be positive")
-                normalized[str(key)] = coerced
-            return normalized
-        raise ValueError("Invalid posture thresholds configuration")

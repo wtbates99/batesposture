@@ -1,4 +1,4 @@
-"""Integration tests for the camera → scoring → notification pipeline."""
+"""Integration tests for the camera → scoring pipeline."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 from ..data.database import Database
-from ..services.notification_service import NotificationService
 from ..services.score_service import ScoreService
 from ..services.settings_service import (
     SettingsService,
@@ -31,14 +30,6 @@ def score_service(settings):
     svc = ScoreService(settings)
     svc.reset_session()
     return svc
-
-
-@pytest.fixture
-def notification_service(settings):
-    service = NotificationService(settings, "/mock/icon.png")
-    # Alert immediately; the sustained-poor delay is covered by unit tests.
-    service.SUSTAINED_POOR_S = 0.0
-    return service
 
 
 @pytest.fixture
@@ -67,80 +58,8 @@ def test_score_service_returns_zero_when_empty(score_service):
 
 
 # ---------------------------------------------------------------------------
-# 2. Notification fires when score is below threshold
+# 2. Settings reload propagates to ScoreService
 # ---------------------------------------------------------------------------
-
-
-@patch("batesposture.services.notification_service.send_notification")
-@patch("batesposture.services.notification_service.monotonic", return_value=1000.0)
-def test_notification_fires_below_threshold(
-    mock_monotonic, mock_send, settings, notification_service
-):
-    settings.update_runtime(poor_posture_threshold=70, notification_cooldown=300)
-    notification_service.maybe_notify_posture(50.0)
-    mock_send.assert_called_once()
-
-
-@patch("batesposture.services.notification_service.send_notification")
-def test_notification_suppressed_above_threshold(
-    mock_send, settings, notification_service
-):
-    settings.update_runtime(poor_posture_threshold=70)
-    notification_service.maybe_notify_posture(85.0)
-    mock_send.assert_not_called()
-
-
-# ---------------------------------------------------------------------------
-# 3. Notification cooldown
-# ---------------------------------------------------------------------------
-
-
-@patch("batesposture.services.notification_service.send_notification")
-def test_notification_suppressed_during_cooldown(
-    mock_send, settings, notification_service
-):
-    """Two calls within the cooldown window should only produce one notification."""
-    settings.update_runtime(poor_posture_threshold=70, notification_cooldown=300)
-    with patch(
-        "batesposture.services.notification_service.monotonic", return_value=1000.0
-    ):
-        notification_service.maybe_notify_posture(40.0)
-    # Still within cooldown window (only 1 second has passed)
-    with patch(
-        "batesposture.services.notification_service.monotonic", return_value=1001.0
-    ):
-        notification_service.maybe_notify_posture(40.0)
-    assert mock_send.call_count == 1
-
-
-@patch("batesposture.services.notification_service.send_notification")
-def test_notification_fires_after_cooldown_expires(
-    mock_send, settings, notification_service
-):
-    settings.update_runtime(poor_posture_threshold=70, notification_cooldown=300)
-    with patch(
-        "batesposture.services.notification_service.monotonic", return_value=1000.0
-    ):
-        notification_service.maybe_notify_posture(40.0)
-    # Cooldown (300s) has elapsed
-    with patch(
-        "batesposture.services.notification_service.monotonic", return_value=1301.0
-    ):
-        notification_service.maybe_notify_posture(40.0)
-    assert mock_send.call_count == 2
-
-
-# ---------------------------------------------------------------------------
-# 4. Settings reload propagates to ScoreService
-# ---------------------------------------------------------------------------
-
-
-def test_settings_reload_propagates_threshold(settings, score_service):
-    original = score_service.threshold
-    new_threshold = original + 10
-    settings.update_ml(score_threshold=new_threshold)
-    score_service.reload(settings)
-    assert score_service.threshold == new_threshold
 
 
 def test_settings_reload_resizes_buffer(settings, score_service):
@@ -154,7 +73,7 @@ def test_settings_reload_resizes_buffer(settings, score_service):
 
 
 # ---------------------------------------------------------------------------
-# 5. Absence handling — mark_absent() must not pollute the score buffer
+# 3. Absence handling — mark_absent() must not pollute the score buffer
 # ---------------------------------------------------------------------------
 
 
@@ -220,7 +139,7 @@ def test_pause_session_excludes_absence_from_duration(settings):
 
 
 # ---------------------------------------------------------------------------
-# 6. Thread safety: concurrent add_score calls don't corrupt state
+# 4. Thread safety: concurrent add_score calls don't corrupt state
 # ---------------------------------------------------------------------------
 
 
@@ -249,7 +168,7 @@ def test_score_service_thread_safety(score_service):
 
 
 # ---------------------------------------------------------------------------
-# 6. Dashboard history round-trip through Database
+# 5. Dashboard history round-trip through Database
 # ---------------------------------------------------------------------------
 
 

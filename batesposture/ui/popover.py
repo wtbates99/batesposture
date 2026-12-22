@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..ml.scoring import SLUMP_SCORE
 from .dashboard import SparklineWidget
 from .theme import is_dark_theme, score_color_hex, theme_colors
 
@@ -180,16 +181,13 @@ QPushButton#linkButton:checked {{ color: {c.highlight}; }}
         tracking: bool,
         dashboard_available: bool,
         snooze_label: str,
-        alert_threshold: float,
-        baseline: float,
     ) -> None:
         ink = QColor(score_color_hex(score or 0.0, self._preference))
         self.ring.set_score(score, ink)
         self.headline.setText(headline)
         self.status.setText(status)
-        self.trend.set_reference_lines(alert_threshold, baseline)
         # Zoom the mini chart to the data so a 10-point dip is visible
-        floor = min([*trend, alert_threshold], default=alert_threshold)
+        floor = min([*trend, SLUMP_SCORE])
         self.trend.set_value_range(max(0.0, floor - 8.0), 100.0)
         self.trend.update_values(trend)
         if self.isVisible():
