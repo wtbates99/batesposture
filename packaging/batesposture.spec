@@ -1,0 +1,43 @@
+# PyInstaller recipe: uvx --from pyinstaller pyinstaller packaging/batesposture.spec
+import sys
+import tomllib
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata
+
+root = Path(SPECPATH).parent
+version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+static = root / "batesposture" / "static"
+
+a = Analysis(
+    [str(root / "packaging" / "start.py")],
+    pathex=[str(root)],
+    datas=[(str(static), "batesposture/static"), (str(root / "LICENSE"), ".")]
+    + copy_metadata("batesposture"),
+    binaries=collect_dynamic_libs("mediapipe"),
+    hiddenimports=["plyer.platforms.win.notification"] if sys.platform == "win32" else [],
+    excludes=["tkinter"],
+)
+exe = EXE(
+    PYZ(a.pure),
+    a.scripts,
+    exclude_binaries=True,
+    name="BatesPosture",
+    console=False,
+    icon=str(static / "icon.ico") if sys.platform == "win32" else None,
+)
+folder = COLLECT(exe, a.binaries, a.datas, name="BatesPosture")
+
+if sys.platform == "darwin":
+    BUNDLE(
+        folder,
+        name="BatesPosture.app",
+        icon=str(static / "icon.png"),
+        bundle_identifier="com.palanbates.batesposture",
+        version=version,
+        info_plist={
+            # macOS stops an app that opens the camera without saying why.
+            "NSCameraUsageDescription": "BatesPosture looks at how you sit. The picture stays on this computer.",
+            "LSUIElement": True,  # lives in the menu bar, not the Dock
+        },
+    )
