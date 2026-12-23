@@ -16,19 +16,19 @@
 ![BatesPosture on a Mac desktop: the menu-bar popover with an 82 score ring, a ten-minute trend and Pause, Dashboard and Snooze controls, open over the live dashboard showing a colour-coded posture skeleton on a staged camera preview, a per-measurement breakdown, the two-minute trend and the session summary](docs/assets/hero.jpg)
 
 BatesPosture watches a webcam locally, scores posture from 0–100, and sends a
-native notification when posture drops below a personal threshold. Calibration
-tunes the measurements to the person using the app. There are no accounts,
+native notification when you have slumped away from the way you chose to sit.
+The score compares you with your own baseline, not with an ideal posture. There are no accounts,
 cloud uploads, or telemetry.
 
 ## What it provides
 
 | Capability | Behavior |
 | --- | --- |
-| Live score | Weighted head, neck, shoulder and spine measurements become one 0–100 score |
+| Live score | How far your head, neck and shoulders are from your own baseline, as one 0–100 score |
 | Menu-bar popover | Score ring, ten-minute trend, and pause, dashboard and snooze controls one click from the menu bar |
 | Personal calibration | A six-second baseline, taken only once head and shoulders are in frame |
 | Session dashboard | Auto-framed camera view, colour-coded skeleton, per-measurement breakdown, trend, average and best streak |
-| Calm alerts | Notify only after sustained poor posture, with cooldown, focus mode and a one-hour snooze |
+| Calm alerts | Notify only after a sustained slump, with cooldown, focus mode and a one-hour snooze |
 | Scheduling | Continuous or interval tracking plus configurable break reminders |
 | Local history | Optional SQLite logging and CSV export |
 | Light on the CPU | 2 FPS while the dashboard is closed, and no pose inference while you sit still |
@@ -80,10 +80,10 @@ GNOME users may also need an AppIndicator extension for the tray icon.
 
 <img align="right" width="320" alt="Calibration mid-capture: the staged camera preview with a live skeleton, three seconds remaining and a progress bar" src="docs/assets/onboarding.png">
 
-1. **Calibrate** — capture a six-second baseline of the user's natural posture.
-2. **Track** — MediaPipe landmarks feed seven geometric measurements.
-3. **Score** — weighted measurements produce one 0–100 posture score.
-4. **Alert** — a sustained low score triggers a cooldown-controlled notification.
+1. **Calibrate** — sit the way you'd like to sit and hold still for six seconds.
+2. **Track** — your ears and shoulders give five measurements, scaled by shoulder width.
+3. **Score** — the distance from your baseline becomes one 0–100 score.
+4. **Alert** — a slump that lasts triggers a notification; a quick lean doesn't.
 5. **Review** — the dashboard shows the current session and optional saved history.
 
 <br clear="right">
@@ -95,7 +95,7 @@ Settings are available in the desktop UI and through environment variables:
 ```bash
 POSTURE_RUNTIME_DEFAULT_CAMERA_ID=1 uv run batesposture
 POSTURE_RUNTIME_DEFAULT_FPS=15 uv run batesposture
-POSTURE_RUNTIME_POOR_POSTURE_THRESHOLD=55 uv run batesposture
+POSTURE_RUNTIME_NOTIFICATION_COOLDOWN=600 uv run batesposture
 ```
 
 Environment names follow `POSTURE_<SECTION>_<FIELD>` for runtime, ML, and

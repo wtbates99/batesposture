@@ -5,12 +5,12 @@ import inspect
 from batesposture.services import settings_service
 
 
-def test_settings_imports_mediapipe_compat_before_pyqt6():
+def test_settings_imports_mediapipe_compat_before_pyside6():
     source = inspect.getsource(settings_service)
 
     assert source.index(
         "from ..ml.mediapipe_compat import PoseLandmark"
-    ) < source.index("from PyQt6.QtCore import QSettings")
+    ) < source.index("from PySide6.QtCore import QSettings")
 
 
 def test_default_icon_path_uses_ico_on_windows(monkeypatch):

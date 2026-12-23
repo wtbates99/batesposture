@@ -5,12 +5,12 @@ import sys
 
 import psutil
 
-# Import MediaPipe before PyQt6 on Windows to avoid DLL initialization failures
+# Import MediaPipe before PySide6 on Windows to avoid DLL initialization failures
 # observed when Qt loads first.
 from .ml import mediapipe_compat as _mediapipe_compat  # noqa: F401
 
-from PyQt6.QtCore import QLockFile
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtCore import QLockFile
+from PySide6.QtWidgets import QApplication
 
 from .application import ApplicationFacade
 from .services.settings_service import get_app_data_dir
@@ -72,28 +72,27 @@ def _acquire_single_instance_lock(lock_file: str) -> QLockFile | None:
     lock = QLockFile(lock_file)
     # Long-running GUI app: never treat an active lock as stale based on age alone.
     lock.setStaleLockTime(0)
-    if lock.tryLock():
+    if lock.tryLock(0):
         return lock
 
-    has_info, pid, hostname, appname = lock.getLockInfo()
-    if pid is not None and not _process_looks_like_batesposture(pid):
+    pid, hostname, appname = lock.getLockInfo()  # pid is 0 if the file is unreadable
+    if not _process_looks_like_batesposture(pid):
         logger.warning(
             "Removing stale lock file for PID %s (host=%s, app=%s)",
             pid,
             hostname or "unknown",
             appname or "unknown",
         )
-        if lock.removeStaleLockFile() and lock.tryLock():
+        if lock.removeStaleLockFile() and lock.tryLock(0):
             return lock
 
     logger.info("Another BatesPosture instance is already running")
-    if has_info:
-        logger.info(
-            "Active lock details: pid=%s host=%s app=%s",
-            pid,
-            hostname or "unknown",
-            appname or "unknown",
-        )
+    logger.info(
+        "Active lock details: pid=%s host=%s app=%s",
+        pid,
+        hostname or "unknown",
+        appname or "unknown",
+    )
     return None
 
 

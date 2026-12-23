@@ -15,11 +15,11 @@ from typing import (
 )
 from collections.abc import Iterable, Iterator, Mapping, MutableMapping
 
-# Import MediaPipe before PyQt6 on Windows to avoid DLL initialization failures
+# Import MediaPipe before PySide6 on Windows to avoid DLL initialization failures
 # when settings are imported outside the main application entry point.
 from ..ml.mediapipe_compat import PoseLandmark
 
-from PyQt6.QtCore import QSettings, QStandardPaths
+from PySide6.QtCore import QSettings, QStandardPaths
 
 SETTINGS_SCHEMA_VERSION = "1.1.0"
 SETTINGS_ORGANIZATION = "BatesPosture"
@@ -27,9 +27,6 @@ SETTINGS_APPLICATION = "PostureApp"
 ENV_PREFIX = "POSTURE"
 
 # Named defaults — import these in other modules instead of repeating magic numbers
-POOR_POSTURE_THRESHOLD_DEFAULT: int = 60
-SCORE_THRESHOLD_DEFAULT: int = 65
-DEFAULT_POSTURE_WEIGHTS: tuple[float, ...] = (0.2, 0.2, 0.15, 0.15, 0.15, 0.1, 0.05)
 BREAK_REMINDER_MINUTES: int = 50
 CALIBRATION_DURATION_SECONDS: int = 6
 
@@ -111,20 +108,6 @@ def _default_tracking_intervals() -> dict[str, int]:
     }
 
 
-def _default_posture_thresholds() -> dict[str, float]:
-    return {
-        "head_tilt": 1.2,
-        "neck_angle": 45.0,
-        "shoulder_level": 5.0,
-        "shoulder_roll": 2.0,
-        "spine_angle": 45.0,
-    }
-
-
-def _default_posture_weights() -> list[float]:
-    return list(DEFAULT_POSTURE_WEIGHTS)
-
-
 def _default_icon_path() -> str:
     icon_name = "icon.ico" if os.name == "nt" else "icon.png"
     return get_resource_path(f"batesposture/static/{icon_name}")
@@ -145,7 +128,6 @@ class RuntimeSettings:
     frame_width: int = 1280
     frame_height: int = 720
     notification_cooldown: int = 300
-    poor_posture_threshold: int = POOR_POSTURE_THRESHOLD_DEFAULT
     default_posture_message: str = "Please sit up straight!"
     tracking_intervals: dict[str, int] = field(
         default_factory=_default_tracking_intervals
@@ -163,21 +145,14 @@ class MLTuningSettings:
     model_complexity: int = 1
     min_detection_confidence: float = 0.5
     min_tracking_confidence: float = 0.5
-    posture_weights: list[float] = field(default_factory=_default_posture_weights)
-    posture_thresholds: dict[str, float] = field(
-        default_factory=_default_posture_thresholds
-    )
     score_buffer_size: int = 1000
     score_window_size: int = 5
-    score_threshold: int = SCORE_THRESHOLD_DEFAULT
 
 
 @dataclass
 class UserProfileSettings:
-    has_completed_onboarding: bool = False
-    baseline_posture_score: float = 75.0
-    baseline_neck_angle: float = 10.0
-    baseline_shoulder_level: float = 0.05
+    # scoring.Baseline as a dict; empty until calibrated
+    baseline: dict[str, Any] = field(default_factory=dict)
     preferred_theme: str = "system"
 
 
@@ -373,7 +348,6 @@ class SettingsStore:
 
     def _normalize_loaded_settings(self) -> None:
         runtime_changed = False
-        ml_changed = False
 
         intervals = self._coerce_tracking_intervals(self.runtime.tracking_intervals)
         if not intervals:
@@ -387,28 +361,12 @@ class SettingsStore:
             )
             runtime_changed = True
 
-        thresholds = self._merge_threshold_defaults(
-            self._coerce_threshold_mapping(self.ml.posture_thresholds)
-        )
-        if thresholds != self.ml.posture_thresholds:
-            self.ml.posture_thresholds = thresholds
-            ml_changed = True
-
-        weights = self._coerce_weight_list(self.ml.posture_weights)
-        if not self._is_valid_weight_list(weights):
-            weights = _default_posture_weights()
-        if weights != self.ml.posture_weights:
-            self.ml.posture_weights = weights
-            ml_changed = True
-
         if self.profile.preferred_theme not in {"system", "light", "dark"}:
             self.profile.preferred_theme = "system"
             self.save_profile()
 
         if runtime_changed:
             self.save_runtime()
-        if ml_changed:
-            self.save_ml()
 
     @staticmethod
     def _coerce_tracking_intervals(raw: Any) -> dict[str, int]:
@@ -453,66 +411,6 @@ class SettingsStore:
         try:
             return int(float(value))
         except (TypeError, ValueError):
-            return None
-
-    @staticmethod
-    def _coerce_threshold_mapping(raw: Any) -> dict[str, float]:
-        if isinstance(raw, str):
-            raw = SettingsStore._loads_flexible(raw)
-        result: dict[str, float] = {}
-        for key, raw_value in _iter_setting_pairs(raw):
-            value = SettingsStore._coerce_float(raw_value)
-            if value is not None:
-                result[str(key).strip()] = value
-        return result
-
-    @staticmethod
-    def _merge_threshold_defaults(raw: Mapping[str, float]) -> dict[str, float]:
-        merged = _default_posture_thresholds()
-        for key, value in raw.items():
-            if key in merged and value > 0:
-                merged[key] = value
-        return merged
-
-    @staticmethod
-    def _coerce_weight_list(raw: Any) -> list[float]:
-        if isinstance(raw, str):
-            raw = SettingsStore._loads_flexible(raw)
-        if isinstance(raw, Iterable) and not isinstance(raw, (str, bytes)):
-            result: list[float] = []
-            for item in raw:
-                value = SettingsStore._coerce_float(item)
-                if value is not None:
-                    result.append(value)
-            return result
-        if isinstance(raw, (int, float)):
-            return [float(raw)]
-        return []
-
-    @staticmethod
-    def _is_valid_weight_list(raw: Iterable[float]) -> bool:
-        weights = list(raw)
-        return (
-            len(weights) == len(DEFAULT_POSTURE_WEIGHTS)
-            and all(weight >= 0 for weight in weights)
-            and sum(weights) > 0
-        )
-
-    @staticmethod
-    def _coerce_float(value: Any) -> float | None:
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return None
-
-    @staticmethod
-    def _loads_flexible(payload: str) -> Any:
-        payload = payload.strip()
-        if not payload:
-            return None
-        try:
-            return json.loads(payload)
-        except json.JSONDecodeError:
             return None
 
     def _load_group(self, group_name: str, section_obj: Any) -> None:
@@ -582,20 +480,16 @@ class SettingsStore:
 
 
 LEGACY_KEY_TO_SECTION_FIELD: dict[str, tuple[str, str]] = {
-    "POSTURE_WEIGHTS": ("ml", "posture_weights"),
-    "POSTURE_THRESHOLDS": ("ml", "posture_thresholds"),
     "MIN_DETECTION_CONFIDENCE": ("ml", "min_detection_confidence"),
     "MIN_TRACKING_CONFIDENCE": ("ml", "min_tracking_confidence"),
     "SCORE_BUFFER_SIZE": ("ml", "score_buffer_size"),
     "SCORE_WINDOW_SIZE": ("ml", "score_window_size"),
-    "SCORE_THRESHOLD": ("ml", "score_threshold"),
     "MODEL_COMPLEXITY": ("ml", "model_complexity"),
     "DEFAULT_CAMERA_ID": ("runtime", "default_camera_id"),
     "DEFAULT_FPS": ("runtime", "default_fps"),
     "FRAME_WIDTH": ("runtime", "frame_width"),
     "FRAME_HEIGHT": ("runtime", "frame_height"),
     "NOTIFICATION_COOLDOWN": ("runtime", "notification_cooldown"),
-    "POOR_POSTURE_THRESHOLD": ("runtime", "poor_posture_threshold"),
     "DEFAULT_POSTURE_MESSAGE": ("runtime", "default_posture_message"),
     "TRACKING_INTERVALS": ("runtime", "tracking_intervals"),
     "SELECTED_TRACKING_INTERVAL": ("runtime", "selected_tracking_interval"),
@@ -604,10 +498,6 @@ LEGACY_KEY_TO_SECTION_FIELD: dict[str, tuple[str, str]] = {
     "DB_WRITE_INTERVAL_SECONDS": ("runtime", "db_write_interval_seconds"),
     "NOTIFICATIONS_ENABLED": ("runtime", "notifications_enabled"),
     "FOCUS_MODE_ENABLED": ("runtime", "focus_mode_enabled"),
-    "HAS_COMPLETED_ONBOARDING": ("profile", "has_completed_onboarding"),
-    "BASELINE_POSTURE_SCORE": ("profile", "baseline_posture_score"),
-    "BASELINE_NECK_ANGLE": ("profile", "baseline_neck_angle"),
-    "BASELINE_SHOULDER_LEVEL": ("profile", "baseline_shoulder_level"),
     "PREFERRED_THEME": ("profile", "preferred_theme"),
 }
 

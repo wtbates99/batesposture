@@ -7,6 +7,7 @@ from time import monotonic
 
 import numpy as np
 
+from ..ml.scoring import SLUMP_SCORE
 from .settings_service import SettingsService
 
 
@@ -27,11 +28,10 @@ class ScoreService:
         self._current_index = 0
         self._is_full = False
         self._window_size = ml_settings.score_window_size
-        self._threshold = ml_settings.score_threshold
         self._session_start: float | None = None
         self._paused_since: float | None = None
         self._paused_duration_s: float = 0.0
-        # Streak: consecutive seconds the rolling average has been above threshold
+        # Streak: consecutive seconds the score has stayed out of a slump
         self._streak_start: float | None = None
         self._best_streak_s: float = 0.0
         # Running session totals — O(1) per score and independent of buffer size
@@ -42,11 +42,6 @@ class ScoreService:
         # Per-second [second, sum, count] buckets for trend detection; covers
         # ten minutes regardless of how fast scores arrive
         self._trend: deque[list[float]] = deque(maxlen=600)
-
-    @property
-    def threshold(self) -> int:
-        with self._lock:
-            return self._threshold
 
     @property
     def current_streak_s(self) -> float:
@@ -77,7 +72,6 @@ class ScoreService:
                 self._current_index = 0
                 self._is_full = False
             self._window_size = ml_settings.score_window_size
-            self._threshold = ml_settings.score_threshold
 
     def reset_session(self) -> None:
         """Mark the start of a new tracking session and reset streaks."""
@@ -153,7 +147,7 @@ class ScoreService:
 
     def _update_streak_unsafe(self, score: float) -> None:
         """Update streak state; must be called with self._lock held."""
-        if score >= self._threshold:
+        if score >= SLUMP_SCORE:
             if self._streak_start is None:
                 self._streak_start = monotonic()
         else:
@@ -186,38 +180,6 @@ class ScoreService:
                 valid_mask[: self._current_index]
             ]
         return float(np.mean(valid_scores)) if len(valid_scores) else 0.0
-
-    def recent_decline(
-        self,
-        recent_s: int = 60,
-        baseline_s: int = 60,
-        baseline_offset_s: int = 240,
-    ) -> float | None:
-        """Return points dropped between a baseline window and the most recent window.
-
-        Compares the mean score over the last ``recent_s`` seconds against the
-        mean over a window of ``baseline_s`` seconds ending ``baseline_offset_s``
-        seconds ago. A positive return value means posture has declined.
-
-        Returns ``None`` when either window has no samples (e.g., session is
-        younger than the baseline offset).
-        """
-        with self._lock:
-            if not self._trend:
-                return None
-            buckets = np.array(self._trend, dtype=np.float64)
-        age = monotonic() - buckets[:, 0]
-        recent_mask = (age >= 0) & (age <= recent_s)
-        baseline_mask = (age > baseline_offset_s) & (
-            age <= baseline_offset_s + baseline_s
-        )
-        if not recent_mask.any() or not baseline_mask.any():
-            return None
-
-        def _mean(mask: np.ndarray) -> float:
-            return buckets[mask, 1].sum() / buckets[mask, 2].sum()
-
-        return float(_mean(baseline_mask) - _mean(recent_mask))
 
     def trend_points(self, seconds: int = 600, max_points: int = 60) -> list[float]:
         """Return recent per-second means, binned to at most ``max_points``."""
