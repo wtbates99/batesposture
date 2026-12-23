@@ -1,7 +1,6 @@
 """Posture scoring: how far you are from your own baseline.
 
-The browser version at https://posture.palanbates.com runs the same algorithm, and
-both must reproduce tests/scoring_vectors.json. Standard library only.
+It must reproduce tests/scoring_vectors.json. Standard library only.
 """
 
 from __future__ import annotations
