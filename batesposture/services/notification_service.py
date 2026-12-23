@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from time import monotonic
 
 from .platform_notification import send_notification
@@ -19,6 +20,13 @@ class NotificationService:
         self._icon_path = icon_path
         self._last_notification_time: float = 0.0
         self._snoozed_until: float = 0.0
+        self.show_from_app: Callable[[str, str], None] | None = None
+
+    def _send(self, message: str, title: str) -> None:
+        if self.show_from_app:
+            self.show_from_app(message, title)
+        else:
+            send_notification(message, title, self._icon_path)
 
     def snooze(self, seconds: float) -> None:
         """Silence posture alerts for ``seconds`` (0 ends a snooze)."""
@@ -39,7 +47,7 @@ class NotificationService:
     def notify_interval_change(self, message: str) -> None:
         runtime = self._settings.runtime
         if message and runtime.notifications_enabled and not runtime.focus_mode_enabled:
-            send_notification(message, "Tracking Interval Changed", self._icon_path)
+            self._send(message, "Tracking Interval Changed")
 
     def notify_slump(self) -> None:
         """Tell the user they've slumped, unless alerts are off or one was just sent."""
@@ -47,9 +55,5 @@ class NotificationService:
         cooldown = self._settings.runtime.notification_cooldown
         if not self._alerts_allowed() or now - self._last_notification_time <= cooldown:
             return
-        send_notification(
-            self._settings.runtime.default_posture_message,
-            "Posture Alert!",
-            self._icon_path,
-        )
+        self._send(self._settings.runtime.default_posture_message, "Posture Alert!")
         self._last_notification_time = now
