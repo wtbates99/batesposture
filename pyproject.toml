@@ -54,6 +54,10 @@ dev = [
     "ruff>=0.15.22",
 ]
 
+[tool.uv]
+# The Mac app builds OpenCV from source, which scikit-build 1.0 broke.
+build-constraint-dependencies = ["scikit-build<1"]
+
 [tool.black]
 line-length = 88
 target-version = ["py311"]

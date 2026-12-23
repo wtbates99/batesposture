@@ -4,7 +4,7 @@ import time
 from dataclasses import asdict
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -67,7 +67,8 @@ class CameraPreviewWidget(VideoView):
         self, settings: SettingsService, parent: QWidget | None = None
     ) -> None:
         super().__init__(parent, auto_frame=False)
-        self.setObjectName("cameraPreview")
+        theme = settings.profile.preferred_theme
+        self.set_theme(theme, QColor(theme_colors(theme).border))
         self._settings = settings
         self._message = self.tr("Camera preview will appear here")
         self._camera = CameraService(settings)
@@ -136,16 +137,30 @@ class CameraPreviewWidget(VideoView):
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._message)
 
 
+def _page_layout(title: str, subtitle: str) -> QVBoxLayout:
+    """Start a page with its heading.
+
+    QWizard's own header ignores the stylesheet and indents the subtitle.
+    """
+    heading = QLabel(title)
+    heading.setObjectName("pageTitle")
+    detail = QLabel(subtitle)
+    detail.setObjectName("supportText")
+    detail.setWordWrap(True)
+    layout = QVBoxLayout()
+    layout.setContentsMargins(20, 20, 20, 12)
+    layout.setSpacing(10)
+    layout.addWidget(heading)
+    layout.addWidget(detail)
+    layout.addSpacing(6)
+    return layout
+
+
 class WelcomePage(QWizardPage):
     """Opening wizard page — introduces the three-step onboarding flow."""
 
     def __init__(self, icon_path: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setTitle(self.tr("Welcome"))
-        self.setSubTitle(
-            self.tr("A short calibration personalizes your posture score.")
-        )
-
         brand_icon = QLabel()
         pixmap = QPixmap(icon_path)
         if not pixmap.isNull():
@@ -184,12 +199,14 @@ class WelcomePage(QWizardPage):
         tips.setWordWrap(True)
 
         layout = QVBoxLayout()
+        layout.setContentsMargins(40, 20, 40, 20)
         layout.setSpacing(14)
+        layout.addStretch(1)
         layout.addLayout(brand_row)
         layout.addSpacing(8)
         layout.addWidget(hero)
         layout.addWidget(tips)
-        layout.addStretch(1)
+        layout.addStretch(2)
         self.setLayout(layout)
 
 
@@ -205,13 +222,8 @@ class CameraSetupPage(QWizardPage):
     ) -> None:
         super().__init__(parent)
         self._settings = settings
-        self.setTitle(self.tr("Align your camera"))
-        self.setSubTitle(
-            self.tr("Center yourself and ensure your upper body is in frame.")
-        )
-
         self.preview = CameraPreviewWidget(settings)
-        self.preview.setMinimumHeight(240)
+        self.preview.setMinimumHeight(300)
 
         guidance = QLabel(
             self.tr(
@@ -226,12 +238,13 @@ class CameraSetupPage(QWizardPage):
         self.framing_label.setWordWrap(True)
         self.preview.framing_changed.connect(self._show_framing)
 
-        layout = QVBoxLayout()
-        layout.addWidget(self.preview)
-        layout.addSpacing(8)
+        layout = _page_layout(
+            self.tr("Align your camera"),
+            self.tr("Center yourself and ensure your upper body is in frame."),
+        )
+        layout.addWidget(self.preview, 1)
         layout.addWidget(self.framing_label)
         layout.addWidget(guidance)
-        layout.addStretch(1)
         self.setLayout(layout)
 
     def initializePage(self) -> None:  # noqa: N802 - Qt override
@@ -270,15 +283,8 @@ class CalibrationPage(QWizardPage):
         super().__init__(parent)
         self._settings = settings
         self._duration = duration_seconds
-        self.setTitle(self.tr("Capture your baseline"))
-        self.setSubTitle(
-            self.tr(
-                "Sit the way you'd like to sit. Your score is how far you move from it."
-            )
-        )
-
         self.preview = CameraPreviewWidget(settings)
-        self.preview.setMinimumHeight(260)
+        self.preview.setMinimumHeight(300)
 
         self.status_label = QLabel(
             self.tr(
@@ -306,16 +312,17 @@ class CalibrationPage(QWizardPage):
         self.preview.sampled.connect(self._add_sample)
         self.preview.camera_failed.connect(self._handle_camera_failed)
 
-        layout = QVBoxLayout()
-        layout.addWidget(self.preview)
-        layout.addSpacing(8)
+        layout = _page_layout(
+            self.tr("Capture your baseline"),
+            self.tr(
+                "Sit the way you'd like to sit. Your score is how far you move from it."
+            ),
+        )
+        layout.addWidget(self.preview, 1)
         layout.addWidget(self.status_label)
         layout.addWidget(self.progress_bar)
-        layout.addSpacing(12)
-        layout.addWidget(self.start_button)
-        layout.addSpacing(12)
         layout.addWidget(self.results_label)
-        layout.addStretch(1)
+        layout.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.setLayout(layout)
 
         self._baseline: Baseline | None = None
@@ -453,7 +460,8 @@ class OnboardingWizard(QWizard):
         self._settings = settings_service
         self.setWindowTitle(self.tr("BatesPosture Setup"))
         self.setOption(QWizard.WizardOption.IndependentPages, False)
-        self.setWizardStyle(QWizard.WizardStyle.ModernStyle)
+        # ModernStyle paints pages in the system colour, whatever theme is chosen.
+        self.setWizardStyle(QWizard.WizardStyle.ClassicStyle)
         self.setMinimumSize(560, 600)
         self.resize(620, 680)
 
@@ -472,31 +480,7 @@ class OnboardingWizard(QWizard):
         self.button(QWizard.WizardButton.FinishButton).setText(
             self.tr("Finish & start tracking")
         )
-        theme = settings_service.profile.preferred_theme
-        self.setStyleSheet(wizard_stylesheet(theme))
-        self._header_color = QColor(theme_colors(theme).canvas)
-
-    def showEvent(self, event):  # noqa: N802 - Qt override
-        super().showEvent(event)
-        self._theme_header()
-
-    def _theme_header(self) -> None:
-        """Paint the page-title header in the theme colour.
-
-        The header is a private plain QWidget, created lazily, that fills with
-        the Base colour. Neither the stylesheet nor the wizard's palette reaches
-        it, so it stays white in dark mode unless recoloured directly.
-        """
-        color = self._header_color
-        for widget in self.findChildren(QWidget):
-            if (
-                type(widget) is QWidget
-                and widget.autoFillBackground()
-                and widget.backgroundRole() == QPalette.ColorRole.Base
-            ):
-                palette = widget.palette()
-                palette.setColor(QPalette.ColorRole.Base, color)
-                widget.setPalette(palette)
+        self.setStyleSheet(wizard_stylesheet(settings_service.profile.preferred_theme))
 
     def accept(self) -> None:
         baseline = self.calibration_page.baseline()
@@ -519,7 +503,6 @@ class OnboardingWizard(QWizard):
         if self._last_page_id == self._camera_page_id and self.camera_page is not None:
             self.camera_page.stop_preview()
         self._last_page_id = page_id
-        self._theme_header()
 
 
 def run_onboarding_if_needed(

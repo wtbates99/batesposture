@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication
+
+from ..services.settings_service import get_resource_path
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,20 @@ def is_dark_theme(preference: str) -> bool:
     return luminance < 128
 
 
+def use_color_scheme(preference: str) -> None:
+    """Give native parts such as check boxes and title bars the chosen theme."""
+    scheme = {"dark": Qt.ColorScheme.Dark, "light": Qt.ColorScheme.Light}
+    QApplication.styleHints().setColorScheme(
+        scheme.get(preference, Qt.ColorScheme.Unknown)
+    )
+
+
+def _image(name: str) -> str:
+    # Stylesheet URLs need forward slashes on Windows too.
+    path = get_resource_path(f"batesposture/static/{name}.png")
+    return path.replace("\\", "/")
+
+
 def theme_colors(preference: str) -> ThemeColors:
     return DARK if is_dark_theme(preference) else LIGHT
 
@@ -123,9 +140,17 @@ QSpinBox, QDoubleSpinBox, QComboBox, QLineEdit {{
 }}
 QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover, QLineEdit:hover {{ border-color: {c.muted}; }}
 QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QLineEdit:focus {{ border: 2px solid {c.accent}; }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
+QComboBox::drop-down {{ border: none; width: 26px; }}
+QComboBox::down-arrow, QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{_image("chevron-down")}"); width: 10px; height: 10px; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{_image("chevron-up")}"); width: 10px; height: 10px; }}
+QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ border: none; background: transparent; width: 22px; }}
 QComboBox QAbstractItemView {{ background: {c.surface}; color: {c.text}; border: 1px solid {c.border}; selection-background-color: {c.accent_soft}; selection-color: {c.text}; outline: none; }}
 QCheckBox {{ color: {c.text}; spacing: 8px; background: transparent; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {c.muted}; border-radius: 4px; background: {c.surface}; }}
+QCheckBox::indicator:checked {{ background: #2f7d4a; border-color: #2f7d4a; image: url("{_image("check")}"); }}
+QCheckBox::indicator:focus {{ border: 2px solid {c.accent}; }}
+QFrame[frameShape="4"] {{ background: {c.border}; border: none; max-height: 1px; }}
+QFrame[frameShape="5"] {{ background: {c.border}; border: none; max-width: 1px; }}
 QPushButton {{ background: {c.surface}; color: {c.text}; border: 1px solid {c.border}; border-radius: 6px; padding: 6px 14px; min-height: 32px; font-weight: 600; }}
 QPushButton:hover {{ background: {c.surface_alt}; border-color: {c.muted}; }}
 QPushButton:pressed {{ background: {c.accent_soft}; }}
@@ -166,11 +191,11 @@ QWizard {{ background: {c.canvas}; color: {c.text}; }}
 QWizardPage {{ background: {c.canvas}; }}
 QLabel {{ color: {c.text}; background: transparent; font-size: 13px; }}
 QLabel#brandName {{ color: {c.text}; font-size: 24px; font-weight: 700; }}
+QLabel#pageTitle {{ color: {c.text}; font-size: 20px; font-weight: 700; }}
 QLabel#heroText {{ color: {c.text}; font-size: 15px; font-weight: 600; }}
 QLabel#supportText {{ color: {c.muted}; }}
 QLabel#framingStatus {{ color: {c.accent}; font-weight: 600; }}
 QLabel#framingStatus[warn="true"] {{ color: {c.highlight}; }}
-QLabel#cameraPreview {{ background: #101411; color: {c.muted}; border: 1px solid {c.border}; border-radius: 8px; }}
 QLabel#resultPanel {{ background: {c.accent_soft}; border: 1px solid {c.border}; border-radius: 8px; padding: 10px; }}
 QProgressBar {{ background: {c.surface_alt}; border: 1px solid {c.border}; border-radius: 6px; min-height: 12px; text-align: center; color: {c.text}; }}
 QProgressBar::chunk {{ background: {c.accent}; border-radius: 5px; }}

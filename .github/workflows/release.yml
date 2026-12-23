@@ -1,9 +1,14 @@
 name: release
 
-# Push a tag such as v1.2.0 to publish that version to PyPI.
+# Push a tag such as v1.2.0 to publish that version to PyPI and put the desktop
+# apps on a GitHub release. Pull requests that touch packaging, and runs started by
+# hand, build and check everything but publish nothing.
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/release.yml", "uv.lock"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,6 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
       - name: Check that the tag is the package version
+        if: github.ref_type == 'tag'
         run: test "v$(uv version --short)" = "$GITHUB_REF_NAME"
       - run: uv build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -25,7 +31,8 @@ jobs:
 
   # Trusted publishing: PyPI checks this workflow's identity, so there is no token to keep.
   pypi:
-    needs: build
+    if: github.event_name == 'push'
+    needs: [build, apps]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: pypi
@@ -37,3 +44,76 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # Not signed yet, so macOS and Windows warn before the first launch.
+  apps:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu available, so the app also runs on newer systems.
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - name: Build, check and pack the Mac app
+        if: runner.os == 'macOS'
+        run: |
+          packaging/build-mac.sh
+          mv dist/BatesPosture-mac.dmg .
+      # Checks the app as installed, which also covers the installer.
+      - name: Build, pack, install and check the Windows app
+        if: runner.os == 'Windows'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          uv run --locked --no-dev --with pyinstaller==6.22.3 pyinstaller packaging/batesposture.spec
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$(uv version --short)" packaging\windows.iss
+          Move-Item dist/BatesPosture-windows-setup.exe .
+          $setup = Start-Process ./BatesPosture-windows-setup.exe '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru
+          if ($setup.ExitCode) { throw "The installer failed: $($setup.ExitCode)" }
+          $app = "$env:LOCALAPPDATA/Programs/BatesPosture/BatesPosture.exe"
+          $check = Start-Process $app --self-check -Wait -PassThru
+          if ($check.ExitCode) { Get-Content ~/.batesposture_logs/app.log; exit 1 }
+      - name: Build, check and pack the Linux app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libgl1 libglib2.0-0 libegl1 libgles2 libxkbcommon-x11-0 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0
+          uv run --locked --no-dev --with pyinstaller==6.22.3 pyinstaller packaging/batesposture.spec
+          dist/BatesPosture/BatesPosture --self-check
+          tar -czf BatesPosture-linux.tar.gz -C dist BatesPosture
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-${{ runner.os }}
+          path: BatesPosture-*
+
+  github:
+    if: github.event_name == 'push'
+    needs: [build, apps]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: app-*
+          merge-multiple: true
+      - run: sha256sum BatesPosture-* > SHA256SUMS.txt
+      # Lets anyone confirm that a download was built here, from this source.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: BatesPosture-*
+      - run: gh release create "$GITHUB_REF_NAME" BatesPosture-* SHA256SUMS.txt --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

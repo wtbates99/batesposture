@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from importlib.metadata import version
+
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -28,7 +30,7 @@ from PySide6.QtWidgets import (
 
 from ..services.settings_service import SettingsService
 from .icons import line_icon
-from .theme import settings_stylesheet, theme_colors
+from .theme import settings_stylesheet, theme_colors, use_color_scheme
 
 
 class SettingsDialog(QDialog):
@@ -104,7 +106,7 @@ class SettingsDialog(QDialog):
         brand_name = QLabel("BatesPosture")
         brand_name.setObjectName("brandName")
         brand_name.setContentsMargins(16, 18, 16, 0)
-        brand_detail = QLabel("Posture monitor")
+        brand_detail = QLabel(f"Version {version('batesposture')}")
         brand_detail.setObjectName("brandDetail")
         brand_detail.setContentsMargins(16, 0, 16, 12)
         sidebar_layout.addWidget(brand_name)
@@ -316,6 +318,7 @@ class SettingsDialog(QDialog):
         return container
 
     def _apply_theme(self, preference: str) -> None:
+        use_color_scheme(preference)  # first: "system" reads the palette it sets
         self.setStyleSheet(settings_stylesheet(preference))
 
     def _create_camera_page(self) -> QWidget:
