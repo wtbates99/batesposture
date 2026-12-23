@@ -4,7 +4,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, copy_metadata
 
 root = Path(SPECPATH).parent
 version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
@@ -14,7 +14,9 @@ a = Analysis(
     [str(root / "packaging" / "start.py")],
     pathex=[str(root)],
     datas=[(str(static), "batesposture/static"), (str(root / "LICENSE"), ".")]
-    + copy_metadata("batesposture"),
+    # The libraries' license texts have to ship with them.
+    + copy_metadata("batesposture", recursive=True)
+    + collect_data_files("cv2", includes=["LICENSE*"]),
     binaries=collect_dynamic_libs("mediapipe"),
     hiddenimports=["plyer.platforms.win.notification"] if sys.platform == "win32" else [],
     excludes=["tkinter"],

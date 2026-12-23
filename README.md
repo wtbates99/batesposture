@@ -49,13 +49,16 @@ popover with the score, recent trend and the controls used day to day.
 
 ### Download the app
 
-Get the Mac (Apple silicon) or Windows zip from the
-[latest release](https://github.com/wtbates99/batesposture/releases/latest) and unzip it.
-The apps are not signed yet, so your computer warns you the first time:
+Get the Mac (Apple silicon), Windows or Linux (x86-64) file from the
+[latest release](https://github.com/wtbates99/batesposture/releases/latest) and unpack it.
+The apps are not signed, so your computer warns you the first time:
 
 - **Mac:** open BatesPosture, dismiss the warning, then choose **Open Anyway** in
   System Settings → Privacy & Security.
 - **Windows:** run `BatesPosture.exe`, then choose **More info → Run anyway**.
+- **Linux:** run `BatesPosture/BatesPosture`. It needs the system packages listed below.
+
+`SHA256SUMS.txt` in the release lets you check the download with `shasum -a 256`.
 
 ### Run from source
 

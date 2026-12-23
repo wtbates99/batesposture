@@ -1,10 +1,13 @@
 name: release
 
 # Push a tag such as v1.2.0 to publish that version to PyPI and put the desktop
-# apps on a GitHub release. Run it by hand to build everything and publish nothing.
+# apps on a GitHub release. Pull requests that touch packaging, and runs started by
+# hand, build and check everything but publish nothing.
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/release.yml", "uv.lock"]
   workflow_dispatch:
 
 permissions:
@@ -46,27 +49,45 @@ jobs:
   apps:
     strategy:
       matrix:
-        os: [macos-latest, windows-latest]
+        # The oldest Ubuntu available, so the app also runs on newer systems.
+        os: [macos-latest, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-      - name: Build the Mac app
+      - name: Build, check and pack the Mac app
         if: runner.os == 'macOS'
         run: |
           packaging/build-mac.sh
+          dist/BatesPosture.app/Contents/MacOS/BatesPosture --self-check
           ditto -c -k --keepParent dist/BatesPosture.app BatesPosture-mac.zip
-      - name: Build the Windows app
+      - name: Build, check and pack the Windows app
         if: runner.os == 'Windows'
         run: |
+          $ErrorActionPreference = 'Stop'
           uv run --locked --no-dev --with pyinstaller==6.22.3 pyinstaller packaging/batesposture.spec
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $check = Start-Process dist/BatesPosture/BatesPosture.exe --self-check -Wait -PassThru
+          if ($check.ExitCode) { Get-Content ~/.batesposture_logs/app.log; exit 1 }
           Compress-Archive dist/BatesPosture BatesPosture-windows.zip
+      - name: Build, check and pack the Linux app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libgl1 libglib2.0-0 libegl1 libgles2 libxkbcommon-x11-0 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0
+          uv run --locked --no-dev --with pyinstaller==6.22.3 pyinstaller packaging/batesposture.spec
+          dist/BatesPosture/BatesPosture --self-check
+          tar -czf BatesPosture-linux.tar.gz -C dist BatesPosture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: app-${{ runner.os }}
-          path: BatesPosture-*.zip
+          path: BatesPosture-*
 
   github:
     if: github.event_name == 'push'
@@ -80,7 +101,8 @@ jobs:
         with:
           pattern: app-*
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" BatesPosture-*.zip --verify-tag --generate-notes
+      - run: sha256sum BatesPosture-* > SHA256SUMS.txt
+      - run: gh release create "$GITHUB_REF_NAME" BatesPosture-* SHA256SUMS.txt --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
