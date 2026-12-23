@@ -1,4 +1,4 @@
-"""Scoring must match the vectors it shares with the browser version."""
+"""Scoring must reproduce the vectors in scoring_vectors.json."""
 
 import json
 from dataclasses import asdict
