@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds dist/BatesPosture.app without touching .venv.
+# Builds dist/BatesPosture-mac.dmg without touching .venv.
 #
 # OpenCV's Mac wheel carries a GPL build of FFmpeg, which cannot ship under this
 # app's license. The camera uses AVFoundation, so build OpenCV without FFmpeg.
@@ -17,4 +17,13 @@ export CMAKE_ARGS="-DBUILD_LIST=core,imgproc,imgcodecs,videoio,flann,features2d,
 
 uv sync --locked --no-dev --no-binary-package opencv-contrib-python
 uv run --no-sync --with pyinstaller==6.22.3 \
-    pyinstaller --noconfirm "$@" packaging/batesposture.spec
+    pyinstaller --noconfirm packaging/batesposture.spec
+QT_QPA_PLATFORM=offscreen dist/BatesPosture.app/Contents/MacOS/BatesPosture --self-check
+
+# The disk image shows the app beside a link to Applications, to drag it across.
+rm -rf build/dmg
+mkdir -p build/dmg
+cp -R dist/BatesPosture.app build/dmg/
+ln -s /Applications build/dmg/Applications
+hdiutil create -quiet -ov -volname BatesPosture -srcfolder build/dmg -format UDZO \
+    dist/BatesPosture-mac.dmg

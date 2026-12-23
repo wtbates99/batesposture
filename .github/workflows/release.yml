@@ -62,17 +62,21 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           packaging/build-mac.sh
-          dist/BatesPosture.app/Contents/MacOS/BatesPosture --self-check
-          ditto -c -k --keepParent dist/BatesPosture.app BatesPosture-mac.zip
-      - name: Build, check and pack the Windows app
+          mv dist/BatesPosture-mac.dmg .
+      # Checks the app as installed, which also covers the installer.
+      - name: Build, pack, install and check the Windows app
         if: runner.os == 'Windows'
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           uv run --locked --no-dev --with pyinstaller==6.22.3 pyinstaller packaging/batesposture.spec
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $check = Start-Process dist/BatesPosture/BatesPosture.exe --self-check -Wait -PassThru
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$(uv version --short)" packaging\windows.iss
+          Move-Item dist/BatesPosture-windows-setup.exe .
+          $setup = Start-Process ./BatesPosture-windows-setup.exe '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru
+          if ($setup.ExitCode) { throw "The installer failed: $($setup.ExitCode)" }
+          $app = "$env:LOCALAPPDATA/Programs/BatesPosture/BatesPosture.exe"
+          $check = Start-Process $app --self-check -Wait -PassThru
           if ($check.ExitCode) { Get-Content ~/.batesposture_logs/app.log; exit 1 }
-          Compress-Archive dist/BatesPosture BatesPosture-windows.zip
       - name: Build, check and pack the Linux app
         if: runner.os == 'Linux'
         run: |
@@ -96,12 +100,18 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: app-*
           merge-multiple: true
       - run: sha256sum BatesPosture-* > SHA256SUMS.txt
+      # Lets anyone confirm that a download was built here, from this source.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: BatesPosture-*
       - run: gh release create "$GITHUB_REF_NAME" BatesPosture-* SHA256SUMS.txt --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

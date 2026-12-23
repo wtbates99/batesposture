@@ -6,6 +6,8 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, copy_metadata
 
+from batesposture.ml.pose_detector import _model_path
+
 root = Path(SPECPATH).parent
 version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
 static = root / "batesposture" / "static"
@@ -13,7 +15,11 @@ static = root / "batesposture" / "static"
 a = Analysis(
     [str(root / "packaging" / "start.py")],
     pathex=[str(root)],
-    datas=[(str(static), "batesposture/static"), (str(root / "LICENSE"), ".")]
+    datas=[
+        (str(static), "batesposture/static"),
+        (str(root / "LICENSE"), "."),
+        (_model_path(1), "models"),  # the default model, so first launch works offline
+    ]
     # The libraries' license texts have to ship with them.
     + copy_metadata("batesposture", recursive=True)
     + collect_data_files("cv2", includes=["LICENSE*"]),

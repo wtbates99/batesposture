@@ -11,7 +11,7 @@ def self_check() -> None:
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
-    from batesposture.ml.pose_detector import PoseDetector
+    from batesposture.ml.pose_detector import PoseDetector, _model_path
     from batesposture.services.settings_service import SettingsService
 
     if sys.platform == "win32":
@@ -21,6 +21,7 @@ def self_check() -> None:
     settings = SettingsService()
     assert not QIcon(settings.resources.icon_path).isNull(), "no icon"
     assert cv2.videoio_registry.getCameraBackends(), "no camera support"
+    assert _model_path(1).startswith(sys._MEIPASS), "no bundled model"
     # The detector hides a failed first inference, but only a real one takes time.
     assert PoseDetector(settings).prewarm_duration_ms > 0, "pose model did not run"
     app.quit()

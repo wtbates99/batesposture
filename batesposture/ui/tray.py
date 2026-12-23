@@ -31,7 +31,7 @@ from .onboarding import run_onboarding_if_needed
 from .popover import TrayPopover
 from .score_icon import create_score_icon
 from .settings_dialog import SettingsDialog
-from .theme import score_grade
+from .theme import score_grade, use_color_scheme
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +113,7 @@ class PostureTrackerTray(QSystemTrayIcon):
     def _initialize_application(self) -> None:
         app = QApplication.instance()
         app.setApplicationName("BatesPosture")
+        use_color_scheme(self._settings.profile.preferred_theme)
         icon_path = self._settings.resources.icon_path
         self.icon_path = icon_path
         icon = QIcon(icon_path)
@@ -735,6 +736,8 @@ class PostureTrackerTray(QSystemTrayIcon):
             accepted = dialog.exec() == QDialog.DialogCode.Accepted  # type: ignore
         finally:
             self.cameras_discovered.disconnect(dialog.set_available_cameras)
+            # The dialog previews themes, so a cancelled one has to be undone.
+            use_color_scheme(self._settings.profile.preferred_theme)
         if accepted:
             self._refresh_after_settings_change()
             if dialog.recalibration_requested:
@@ -775,6 +778,7 @@ class PostureTrackerTray(QSystemTrayIcon):
         self.notifications_toggle_action.setChecked(runtime.notifications_enabled)
         self.logging_toggle_action.setChecked(runtime.enable_database_logging)
         self.focus_mode_action.setChecked(runtime.focus_mode_enabled)
+        self.popover.apply_theme(self._settings.profile.preferred_theme)
         self._sync_database_logging_state()
 
         menu = self._menu

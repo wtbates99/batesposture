@@ -9,11 +9,11 @@
 [![MediaPipe](https://img.shields.io/badge/pose-MediaPipe-e07830)](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-c9a84c)](LICENSE)
 
-[**Install**](#install) · [**How it works**](#how-it-works) · [**Privacy**](#privacy) · [**License**](#license)
+[**Download**](#download) · [**How it works**](#how-it-works) · [**Privacy**](#privacy) · [**License**](#license)
 
 </div>
 
-![BatesPosture on a Mac desktop: the menu-bar popover with an 82 score ring, a ten-minute trend and Pause, Dashboard and Snooze controls, open over the live dashboard showing a colour-coded posture skeleton on a staged camera preview, a per-measurement breakdown, the two-minute trend and the session summary](docs/assets/hero.jpg)
+![BatesPosture: the live dashboard with a posture skeleton over the camera picture, a score with its breakdown and a two-minute trend, beside the menu-bar popover with the same score](docs/assets/hero.jpg)
 
 BatesPosture watches a webcam locally, scores posture from 0–100, and sends a
 native notification when you have slumped away from the way you chose to sit.
@@ -39,26 +39,25 @@ cloud uploads, or telemetry.
 A template icon that matches the menu bar until posture needs attention, and a
 popover with the score, recent trend and the controls used day to day.
 
-![The menu-bar popover in light and dark: a good-posture 82 with a steady trend, and a 54 with the tray icon turned red after a slump below the alert line](docs/assets/menubar.png)
+![The menu-bar popover in light, with an excellent score and a steady trend, and in dark, with a poor score after a slump below the dashed line](docs/assets/menubar.png)
 
 ### Live dashboard
 
-![BatesPosture live dashboard: a colour-coded posture skeleton over a staged camera preview, a 78 score with a per-measurement breakdown, the two-minute trend with a recovered slump, and the session summary](docs/assets/dashboard.png)
+![The live dashboard during a slump: the skeleton and breakdown show which parts moved from the baseline, the trend drops below the dashed line, and a tip says how to sit back up](docs/assets/dashboard.png)
 
-## Install
+## Download
 
-### Download the app
+| | File | First launch |
+| --- | --- | --- |
+| **Mac** (Apple silicon, macOS 13+) | [BatesPosture-mac.dmg](https://github.com/wtbates99/batesposture/releases/latest/download/BatesPosture-mac.dmg) | Drag it to Applications and open it. Dismiss the warning, then choose **Open Anyway** in System Settings → Privacy & Security. |
+| **Windows** (x64) | [BatesPosture-windows-setup.exe](https://github.com/wtbates99/batesposture/releases/latest/download/BatesPosture-windows-setup.exe) | Run it. If Windows warns you, choose **More info → Run anyway**. |
+| **Linux** (x86-64) | [BatesPosture-linux.tar.gz](https://github.com/wtbates99/batesposture/releases/latest/download/BatesPosture-linux.tar.gz) | Install the [system packages](#linux-system-packages), unpack it and run `BatesPosture/BatesPosture`. |
 
-Get the Mac (Apple silicon), Windows or Linux (x86-64) file from the
-[latest release](https://github.com/wtbates99/batesposture/releases/latest) and unpack it.
-The apps are not signed, so your computer warns you the first time:
+The warnings appear because the apps aren't signed with a paid developer certificate.
+You can [check that your download was built from this source](SECURITY.md#check-a-download).
 
-- **Mac:** open BatesPosture, dismiss the warning, then choose **Open Anyway** in
-  System Settings → Privacy & Security.
-- **Windows:** run `BatesPosture.exe`, then choose **More info → Run anyway**.
-- **Linux:** run `BatesPosture/BatesPosture`. It needs the system packages listed below.
-
-`SHA256SUMS.txt` in the release lets you check the download with `shasum -a 256`.
+Then allow the camera and hold still for six seconds. BatesPosture lives in the menu bar
+or system tray.
 
 ### Run from source
 
@@ -73,8 +72,7 @@ uv run batesposture
 
 Grant camera permission and complete the calibration when prompted.
 
-<details>
-<summary><strong>Linux system packages</strong></summary>
+### Linux system packages
 
 On Debian or Ubuntu:
 
@@ -88,8 +86,6 @@ sudo apt-get install -y \
 ```
 
 GNOME users may also need an AppIndicator extension for the tray icon.
-
-</details>
 
 ## How it works
 
@@ -121,10 +117,10 @@ profile settings.
 - Video frames are processed locally and are not uploaded.
 - Posture data does not leave the machine.
 - There are no accounts, analytics, or telemetry.
-- The MediaPipe pose model is downloaded once from Google's model storage on first
-  use and cached locally; no data is sent.
+- The downloaded apps include the default pose model and work offline. From source, or if
+  you choose another model, it is downloaded once from Google's model storage.
 - SQLite logging is opt-in and disabled by default.
-- README screenshots use synthetic imagery and contain no biometric data.
+- README screenshots show an illustrated person.
 
 Data locations vary by platform:
 

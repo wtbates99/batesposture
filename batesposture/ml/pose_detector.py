@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import sys
 import time
 import urllib.request
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,7 +36,11 @@ _MODEL_SHA256 = {
 def _model_path(model_complexity: int) -> str:
     """Return a local path to the pose model, downloading it on first use."""
     variant = _MODEL_VARIANTS.get(model_complexity, "full")
-    path = get_app_data_dir() / "models" / f"pose_landmarker_{variant}.task"
+    name = f"pose_landmarker_{variant}.task"
+    # The desktop apps ship with the default model, so they start offline.
+    if (bundled := Path(getattr(sys, "_MEIPASS", ""), "models", name)).exists():
+        return str(bundled)
+    path = get_app_data_dir() / "models" / name
     if path.exists():
         return str(path)
 

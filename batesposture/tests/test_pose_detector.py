@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from ..ml.pose_detector import PoseDetector
+from ..ml.pose_detector import PoseDetector, _model_path
 from ..services.settings_service import SettingsService
 
 
@@ -94,3 +94,11 @@ def test_reused_result_expires(pd, monkeypatch):
     pd.process_frame(frame)
 
     assert pd.inference_count == count + 1
+
+
+def test_bundled_model_is_used_without_a_download(tmp_path, monkeypatch):
+    model = tmp_path / "models" / "pose_landmarker_full.task"
+    model.parent.mkdir()
+    model.touch()
+    monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)
+    assert _model_path(1) == str(model)

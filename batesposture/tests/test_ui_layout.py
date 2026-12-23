@@ -8,7 +8,7 @@ from ..services.settings_service import SettingsService, SettingsStore
 from ..ui.dashboard import PostureDashboard
 from ..ui.onboarding import CalibrationPage, OnboardingWizard
 from ..ui.settings_dialog import SettingsDialog
-from ..ui.theme import DARK
+from ..ui.theme import DARK, LIGHT
 
 
 def test_settings_pages_fit_minimum_window_without_horizontal_scroll(qapp, tmp_path):
@@ -257,25 +257,26 @@ def test_calibration_says_why_it_failed(qapp, tmp_path, samples, reason):
     assert reason in page.results_label.text()
 
 
-def test_onboarding_header_follows_dark_theme(qapp, tmp_path):
-    from PySide6.QtGui import QPalette
-    from PySide6.QtWidgets import QWidget
-
-    settings = SettingsService.for_testing(tmp_path / "wizard_header.ini")
-    settings.update_profile(preferred_theme="dark")
+@pytest.mark.parametrize("theme, colors", [("dark", DARK), ("light", LIGHT)])
+def test_onboarding_pages_follow_the_chosen_theme(qapp, tmp_path, theme, colors):
+    settings = SettingsService.for_testing(tmp_path / "wizard_theme.ini")
+    settings.update_profile(preferred_theme=theme)
     wizard = OnboardingWizard(settings)
     wizard.show()
     qapp.processEvents()
-    headers = [
-        w
-        for w in wizard.findChildren(QWidget)
-        if type(w) is QWidget
-        and w.autoFillBackground()
-        and w.backgroundRole() == QPalette.ColorRole.Base
-    ]
-    assert headers
-    assert all(
-        h.palette().color(QPalette.ColorRole.Base).name() == DARK.canvas
-        for h in headers
-    )
+
+    corner = wizard.grab().toImage().pixelColor(wizard.welcome_page.pos())
+    assert corner.name() == colors.canvas
     wizard.reject()
+
+
+def test_settings_theme_reaches_native_controls(qapp, tmp_path, monkeypatch):
+    # The offscreen platform ignores colour schemes, so check what is asked for.
+    asked = []
+    monkeypatch.setattr(
+        "batesposture.ui.settings_dialog.use_color_scheme", asked.append
+    )
+    dialog = SettingsDialog(SettingsService.for_testing(tmp_path / "native.ini"))
+    dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData("dark"))
+    assert asked == ["system", "dark"]
+    dialog.close()

@@ -1,0 +1,26 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Version
+      description: It's at the top left of Settings.
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: System
+      options: [macOS, Windows, Linux]
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Log
+      description: "Mac: ~/Library/Logs/BatesPosture/app.log. Windows and Linux: ~/.batesposture_logs/app.log. It has no pictures or posture data."
+      render: text
