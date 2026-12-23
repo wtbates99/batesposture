@@ -117,10 +117,9 @@ def self_check() -> None:
         wizard.next()
         wizard.next()
         page = wizard.calibration_page
-        page._duration = 2
         page.preview._detector = app.pose_detector
         page._begin_calibration()
-        pump(10, page.isComplete)
+        pump(20, page.isComplete)
         assert page.isComplete(), page.results_label.text()
         wizard.accept()
         pump(0.5)
