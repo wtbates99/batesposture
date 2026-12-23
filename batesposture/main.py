@@ -72,28 +72,27 @@ def _acquire_single_instance_lock(lock_file: str) -> QLockFile | None:
     lock = QLockFile(lock_file)
     # Long-running GUI app: never treat an active lock as stale based on age alone.
     lock.setStaleLockTime(0)
-    if lock.tryLock():
+    if lock.tryLock(0):
         return lock
 
-    has_info, pid, hostname, appname = lock.getLockInfo()
-    if pid is not None and not _process_looks_like_batesposture(pid):
+    pid, hostname, appname = lock.getLockInfo()  # pid is 0 if the file is unreadable
+    if not _process_looks_like_batesposture(pid):
         logger.warning(
             "Removing stale lock file for PID %s (host=%s, app=%s)",
             pid,
             hostname or "unknown",
             appname or "unknown",
         )
-        if lock.removeStaleLockFile() and lock.tryLock():
+        if lock.removeStaleLockFile() and lock.tryLock(0):
             return lock
 
     logger.info("Another BatesPosture instance is already running")
-    if has_info:
-        logger.info(
-            "Active lock details: pid=%s host=%s app=%s",
-            pid,
-            hostname or "unknown",
-            appname or "unknown",
-        )
+    logger.info(
+        "Active lock details: pid=%s host=%s app=%s",
+        pid,
+        hostname or "unknown",
+        appname or "unknown",
+    )
     return None
 
 

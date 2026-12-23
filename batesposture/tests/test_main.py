@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import inspect
+import os
+import socket
+
+import pytest
 
 import batesposture
 
@@ -21,62 +25,25 @@ def test_mediapipe_compat_imports_before_pyside6():
     )
 
 
-class FakeLock:
-    def __init__(self, try_results, lock_info=(True, 1234, "host", "BatesPosture")):
-        self._try_results = list(try_results)
-        self._lock_info = lock_info
-        self.remove_stale_calls = 0
-        self.stale_lock_time = None
+def test_only_one_copy_runs(tmp_path, monkeypatch):
+    path = str(tmp_path / "batesposture.lock")
+    monkeypatch.setattr(main_module, "_process_looks_like_batesposture", lambda _: True)
 
-    def setStaleLockTime(self, value: int) -> None:
-        self.stale_lock_time = value
+    first = main_module._acquire_single_instance_lock(path)
+    assert first is not None
+    assert main_module._acquire_single_instance_lock(path) is None
 
-    def tryLock(self) -> bool:
-        return self._try_results.pop(0)
-
-    def getLockInfo(self):
-        return self._lock_info
-
-    def removeStaleLockFile(self) -> bool:
-        self.remove_stale_calls += 1
-        return True
+    first.unlock()
+    assert main_module._acquire_single_instance_lock(path) is not None
 
 
-def test_acquire_single_instance_lock_returns_lock_when_available(monkeypatch):
-    fake_lock = FakeLock([True])
-    monkeypatch.setattr(main_module, "QLockFile", lambda path: fake_lock)
-
-    lock = main_module._acquire_single_instance_lock("/tmp/batesposture.lock")
-
-    assert lock is fake_lock
-    assert fake_lock.stale_lock_time == 0
-
-
-def test_acquire_single_instance_lock_removes_stale_non_app_lock(monkeypatch):
-    fake_lock = FakeLock([False, True])
-    monkeypatch.setattr(main_module, "QLockFile", lambda path: fake_lock)
+@pytest.mark.parametrize("pid", [str(os.getppid()), "99999999", "junk"])
+def test_a_lock_file_left_by_a_crash_is_replaced(tmp_path, monkeypatch, pid):
+    """The old process number may be gone, reused by another program, or unreadable."""
+    path = tmp_path / "batesposture.lock"
+    path.write_text(f"{pid}\nBatesPosture\n{socket.gethostname()}\n")
     monkeypatch.setattr(
-        main_module,
-        "_process_looks_like_batesposture",
-        lambda pid: False,
+        main_module, "_process_looks_like_batesposture", lambda _: False
     )
 
-    lock = main_module._acquire_single_instance_lock("/tmp/batesposture.lock")
-
-    assert lock is fake_lock
-    assert fake_lock.remove_stale_calls == 1
-
-
-def test_acquire_single_instance_lock_preserves_active_app_lock(monkeypatch):
-    fake_lock = FakeLock([False])
-    monkeypatch.setattr(main_module, "QLockFile", lambda path: fake_lock)
-    monkeypatch.setattr(
-        main_module,
-        "_process_looks_like_batesposture",
-        lambda pid: True,
-    )
-
-    lock = main_module._acquire_single_instance_lock("/tmp/batesposture.lock")
-
-    assert lock is None
-    assert fake_lock.remove_stale_calls == 0
+    assert main_module._acquire_single_instance_lock(str(path)) is not None
