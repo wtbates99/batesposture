@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
+import sys
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from .data.database import Database, DatabaseInitializationError
 from .ml.pose_detector import PoseDetector
@@ -60,6 +61,14 @@ class ApplicationFacade:
             scheduler=self.scheduler,
             database=self.database,
         )
+        if sys.platform == "darwin" and getattr(sys, "frozen", False):
+            # osascript alerts say "Script Editor". The packaged app can send its own;
+            # with no timeout they stay in Notification Center.
+            self.notification_service.show_from_app = (
+                lambda message, title: self.tray.showMessage(
+                    title, message, QSystemTrayIcon.MessageIcon.NoIcon, 0
+                )
+            )
 
     def run(self) -> int:
         self.tray.show()

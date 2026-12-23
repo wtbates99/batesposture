@@ -59,6 +59,9 @@ You can [check that your download was built from this source](SECURITY.md#check-
 Then allow the camera and hold still for six seconds. BatesPosture lives in the menu bar
 or system tray.
 
+On a Mac, also allow notifications when asked. If you said no, turn them on in System
+Settings → Notifications → BatesPosture, or alerts won't appear.
+
 ### Run from source
 
 Requires Python 3.11 or newer, [uv](https://docs.astral.sh/uv/), and a webcam.
