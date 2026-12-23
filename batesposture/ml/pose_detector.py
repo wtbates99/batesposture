@@ -123,14 +123,14 @@ class PoseDetector:
         try:
             rng = np.random.default_rng(0)
             _dummy = rng.integers(50, 200, (480, 640, 3), dtype=np.uint8)
-            _t0 = time.monotonic()
+            _t0 = time.perf_counter()
             self._detect_pose(_dummy)
-            self.prewarm_duration_ms = (time.monotonic() - _t0) * 1000
+            self.prewarm_duration_ms = (time.perf_counter() - _t0) * 1000
             logger.debug(
                 "MediaPipe model pre-warmed in %.0f ms", self.prewarm_duration_ms
             )
         except Exception:  # noqa: BLE001
-            pass
+            logger.exception("The pose model failed its first run")
 
     def _create_pose(self):
         ml_settings = self._settings.ml

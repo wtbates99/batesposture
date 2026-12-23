@@ -48,6 +48,7 @@ jobs:
   # Not signed yet, so macOS and Windows warn before the first launch.
   apps:
     strategy:
+      fail-fast: false
       matrix:
         # The oldest Ubuntu available, so the app also runs on newer systems.
         os: [macos-latest, windows-latest, ubuntu-22.04]
