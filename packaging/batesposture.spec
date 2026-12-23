@@ -25,7 +25,7 @@ a = Analysis(
     + collect_data_files("cv2", includes=["LICENSE*"]),
     binaries=collect_dynamic_libs("mediapipe"),
     hiddenimports=["plyer.platforms.win.notification"] if sys.platform == "win32" else [],
-    excludes=["tkinter"],
+    excludes=["tkinter", "matplotlib"],  # start.py explains matplotlib
 )
 if sys.platform == "darwin" and any("libavcodec" in name for name, *_ in a.binaries):
     raise SystemExit("This OpenCV carries GPL FFmpeg; use packaging/build-mac.sh")
