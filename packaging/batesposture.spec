@@ -1,4 +1,5 @@
-# PyInstaller recipe: uvx --from pyinstaller pyinstaller packaging/batesposture.spec
+# PyInstaller recipe. On a Mac run packaging/build-mac.sh; on Windows run
+# uv run --with pyinstaller pyinstaller packaging/batesposture.spec
 import sys
 import tomllib
 from pathlib import Path
@@ -18,6 +19,8 @@ a = Analysis(
     hiddenimports=["plyer.platforms.win.notification"] if sys.platform == "win32" else [],
     excludes=["tkinter"],
 )
+if sys.platform == "darwin" and any("libavcodec" in name for name, *_ in a.binaries):
+    raise SystemExit("This OpenCV carries GPL FFmpeg; use packaging/build-mac.sh")
 exe = EXE(
     PYZ(a.pure),
     a.scripts,

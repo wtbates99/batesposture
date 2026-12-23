@@ -47,6 +47,18 @@ popover with the score, recent trend and the controls used day to day.
 
 ## Install
 
+### Download the app
+
+Get the Mac (Apple silicon) or Windows zip from the
+[latest release](https://github.com/wtbates99/batesposture/releases/latest) and unzip it.
+The apps are not signed yet, so your computer warns you the first time:
+
+- **Mac:** open BatesPosture, dismiss the warning, then choose **Open Anyway** in
+  System Settings → Privacy & Security.
+- **Windows:** run `BatesPosture.exe`, then choose **More info → Run anyway**.
+
+### Run from source
+
 Requires Python 3.11 or newer, [uv](https://docs.astral.sh/uv/), and a webcam.
 
 ```bash

@@ -1,9 +1,11 @@
 name: release
 
-# Push a tag such as v1.2.0 to publish that version to PyPI.
+# Push a tag such as v1.2.0 to publish that version to PyPI and put the desktop
+# apps on a GitHub release. Run it by hand to build everything and publish nothing.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,6 +18,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
       - name: Check that the tag is the package version
+        if: github.ref_type == 'tag'
         run: test "v$(uv version --short)" = "$GITHUB_REF_NAME"
       - run: uv build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -25,7 +28,8 @@ jobs:
 
   # Trusted publishing: PyPI checks this workflow's identity, so there is no token to keep.
   pypi:
-    needs: build
+    if: github.event_name == 'push'
+    needs: [build, apps]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: pypi
@@ -37,3 +41,46 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # Not signed yet, so macOS and Windows warn before the first launch.
+  apps:
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - name: Build the Mac app
+        if: runner.os == 'macOS'
+        run: |
+          packaging/build-mac.sh
+          ditto -c -k --keepParent dist/BatesPosture.app BatesPosture-mac.zip
+      - name: Build the Windows app
+        if: runner.os == 'Windows'
+        run: |
+          uv run --locked --no-dev --with pyinstaller==6.22.3 pyinstaller packaging/batesposture.spec
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive dist/BatesPosture BatesPosture-windows.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-${{ runner.os }}
+          path: BatesPosture-*.zip
+
+  github:
+    if: github.event_name == 'push'
+    needs: [build, apps]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: app-*
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" BatesPosture-*.zip --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
